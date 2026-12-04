@@ -85,8 +85,8 @@ export function createRoomClient() {
         throw error;
       }
     },
-    updatePreparation(action, keepalive = false) {
-      return request(`room/${action}`, { method: "POST", keepalive });
+    updatePreparation(action) {
+      return request(`room/${action}`, { method: "POST" });
     },
     reportMark(markMs) {
       return request("room/finish", { method: "POST", body: { markMs } });

@@ -221,7 +221,7 @@ function preloadLevel() {
     pendingReady = null;
     element("ready").disabled = true;
     element("preparation").textContent = "No se pudo cargar el nivel 1. Crea una sala nueva para volver a intentarlo.";
-    client.updatePreparation("unavailable", true).catch(() => {});
+    client.leave().catch(() => {});
   }
   frame.addEventListener("carrera:failed", markFailed, { once: true });
   frame.addEventListener("carrera:loaded", () => {
