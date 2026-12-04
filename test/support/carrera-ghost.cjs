@@ -2,9 +2,23 @@
 
 const assert = require("node:assert/strict");
 const { setTimeout: wait } = require("node:timers/promises");
+const { frames: kidFrames } = require("../../assets/gfx/kid.json");
+const { frames: shadowFrames } = require("../../assets/gfx/shadow.json");
 
 const frame = (page) => page.frame({ url: /\/jugar\.html/ });
 const ghostRequests = "**/api/carrera/room/ghost";
+
+function ghostFrame(frame) {
+  const shadow = frame.replace("kid-", "shadow-");
+  return Object.hasOwn(shadowFrames, shadow) ? shadow : frame;
+}
+
+function ghostPose([x, y, face, frame, crop]) {
+  const name = ghostFrame(frame);
+  const { w, h } = (shadowFrames[name] ?? kidFrames[name]).frame;
+  return [x, y, face, name, ...(crop ? [[crop[0], crop[1], Math.min(crop[2], w - crop[0]),
+    Math.min(crop[3], h - crop[1])]] : [])];
+}
 
 function readScene(page) {
   return frame(page).evaluate(() => {
@@ -18,9 +32,10 @@ function readScene(page) {
       room: kid.room, action: kid.action, tile: [kid.charBlockX, kid.charBlockY],
       kid: appearance(kid), camera: [currentCameraRoom, game.camera.x, game.camera.y],
       doors: [level.getTileAt(9, 0, 7).state, level.getTileAt(4, 1, 9).state],
-      ghost: ghost?.visible ? appearance(ghost) : null, alpha: ghost?.alpha, tint: ghost?.tint,
+      ghost: ghost?.visible ? { ...appearance(ghost), atlas: ghost.key } : null, alpha: ghost?.alpha, tint: ghost?.tint,
       drawnInViewport: Boolean(ghost?.visible && ghost.inCamera && ghost.renderable),
-      drawnOverPrince: game.world.getIndex(ghost) > game.world.getIndex(kid),
+      betweenPrinceAndForeground: game.world.getIndex(kid) < game.world.getIndex(ghost) &&
+        game.world.getIndex(ghost) < game.world.getIndex(level.front),
       hasPhysics: Boolean(ghost?.body)
     };
   });
@@ -35,7 +50,7 @@ function waitForGhost(page, pose) {
     }
     return ghost?.visible && ghost.frameName === expected.frame && ghost.x === expected.x &&
       ghost.y === expected.y && -ghost.scale.x === expected.face;
-  }, pose);
+  }, pose && { ...pose, frame: ghostFrame(pose.frame) });
 }
 
 async function recordPrinceAndGhost(page) {
@@ -56,7 +71,7 @@ async function recordPrinceAndGhost(page) {
     }
     function captureGhost() {
       const ghost = game.world.children.find((sprite) => sprite.name === "Carrera Ghost");
-      record(ghost, traces.ghost);
+      record(ghost, traces.ghost, { atlas: ghost?.key });
       requestAnimationFrame(captureGhost);
     }
     // Read the actual Prince at the end of each simulation tick, including ticks Chromium
@@ -103,10 +118,10 @@ async function checkGhost(host, guest) {
   await waitForGhost(host, rival.kid);
   const observer = await readScene(host);
   assert.equal(observer.room, rival.room);
-  assert.deepEqual(observer.ghost, rival.kid);
-  assert(observer.drawnOverPrince);
-  assert(observer.alpha > 0 && observer.alpha < 1);
-  assert.notEqual(observer.tint, 0xffffff);
+  assert.deepEqual(observer.ghost, { ...rival.kid, frame: "shadow-15", atlas: "shadow" });
+  assert(observer.betweenPrinceAndForeground);
+  assert(observer.alpha > 0 && observer.alpha <= 1);
+  assert.equal(observer.tint, 0xffffff);
 
   await focusCanvas(guest);
   await recordPrinceAndGhost(guest);
@@ -141,10 +156,11 @@ async function checkGhost(host, guest) {
     frame(host).evaluate(() => window.ghostTraces.ghost.filter(({ pose }) => pose)),
     frame(guest).evaluate(() => window.ghostTraces.prince)
   ]);
-  const matches = seen.map(({ at, pose }) => {
+  const matches = seen.map(({ at, pose, atlas }) => {
     const observation = actual.findLast((entry) => entry.at <= at + 25 &&
-      JSON.stringify(entry.pose) === JSON.stringify(pose));
+      entry.pose && JSON.stringify(ghostPose(entry.pose)) === JSON.stringify(pose));
     assert(observation, `Ghost drew an unobserved pose ${JSON.stringify(pose)}`);
+    assert.equal(atlas, pose[3].startsWith("shadow-") ? "shadow" : "carrera-ghost-silhouette");
     return { ...observation, lagMs: Math.round(at - observation.at) };
   });
   const observed = matches.map(({ action }) => action);
@@ -186,11 +202,11 @@ async function checkGhost(host, guest) {
   }));
 }
 
-async function spawnInRoom20(page, location) {
+async function spawnInRoom(page, room, location) {
   await page.route("**/assets/maps/level1.json", async (route) => {
     const response = await route.fetch();
     const map = await response.json();
-    map.prince = { ...map.prince, room: 20, location, offset: 0 };
+    map.prince = { ...map.prince, room, location, offset: 0 };
     await route.fulfill({ response, json: map });
   });
 }
@@ -201,6 +217,128 @@ async function crossTo(page, key, room, cameraX) {
   await pressUntil(page, [key], (target) => Phaser.GAMES[0].state.getCurrentState().kid.room === target, room);
   await settle(page);
   assert.equal((await readScene(page)).camera[1], cameraX);
+}
+
+async function checkGhostFrames(page) {
+  const frames = await frame(page).evaluate(() => {
+    const game = Phaser.GAMES[0];
+    const { kid, level } = game.state.getCurrentState();
+    const ghost = game.world.children.find((sprite) => sprite.name === "Carrera Ghost");
+    const room = level.rooms[kid.room];
+    const cases = [
+      ["kid-150", 1],
+      ["kid-150", -1, [0, 7, 28, 38]],
+      ["kid-135r", 1, [0, 3, 9, 53]],
+      ["kid-150", -1, [0, 3, 128, 128]],
+      ["kid-15", 1],
+      ["kid-170", -1]
+    ];
+    return cases.map(([name, face, crop]) => {
+      window.frameElement.dispatchEvent(new CustomEvent("carrera:ghost", {
+        detail: { room: kid.room, x: 200, y: 110, face, frame: name, crop }
+      }));
+      if (!ghost.visible) {
+        return null;
+      }
+      const { texture, cropRect } = ghost;
+      const source = texture.baseTexture.source;
+      const { x, y, width, height } = texture.crop;
+      const pixels = (image, x, y, width, height) => {
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = height;
+        const context = canvas.getContext("2d");
+        context.drawImage(image, x, y, width, height, 0, 0, width, height);
+        return context.getImageData(0, 0, width, height).data;
+      };
+      let exactMask = null;
+      if (name === "kid-135r") {
+        const prince = pixels(game.cache.getImage("kid"), 62, 1910, 9, 50);
+        const silhouette = pixels(source, x, y, width, height);
+        const firstOpaque = prince.findIndex((value, i) => i % 4 === 3 && value === 255);
+        const color = silhouette.slice(firstOpaque - 3, firstOpaque);
+        const [red, green, blue] = color;
+        exactMask = firstOpaque >= 3 && red < green && green < blue && red > 0 && blue < 160 &&
+          silhouette.length === prince.length && silhouette.every((value, i) => {
+            const channel = i % 4;
+            return channel === 3 ? value === prince[i] : prince[i + 3 - channel] !== 255 || value === color[channel];
+          });
+      }
+      return {
+        frame: ghost.frameName, usesShadowArt: source === game.cache.getImage("shadow"), exactMask,
+        sourceRect: [x, y, width, height], crop: cropRect && [cropRect.x, cropRect.y, cropRect.width, cropRect.height],
+        size: [ghost.width, ghost.height], anchor: [ghost.anchor.x, ghost.anchor.y], scale: [ghost.scale.x, ghost.scale.y],
+        roomPosition: [ghost.x - room.x * PrinceJS.ROOM_WIDTH, ghost.y - room.y * PrinceJS.ROOM_HEIGHT]
+      };
+    });
+  });
+  const shown = (frame, sourceRect, face, crop = null, exactMask = null) => ({
+    frame, usesShadowArt: frame.startsWith("shadow-"), exactMask, sourceRect, crop,
+    size: [-face * sourceRect[2], sourceRect[3]], anchor: [0, 1], scale: [-face, 1], roomPosition: [200, 110]
+  });
+  assert.deepEqual(frames, [
+    shown("shadow-150", [360, 117, 34, 35], 1),
+    shown("shadow-150", [360, 124, 28, 28], -1, [0, 7, 28, 28]),
+    shown("kid-135r", [62, 1910, 9, 50], 1, [0, 3, 9, 50], true),
+    shown("shadow-150", [360, 120, 34, 32], -1, [0, 3, 34, 32]),
+    shown("shadow-15", [279, 386, 12, 41], 1),
+    null
+  ]);
+  console.log(JSON.stringify({ check: "ghost-frame-bounds", route: new URL(page.url()).pathname,
+    nativeFrame: "shadow-150", exactSilhouette: "kid-135r", cropCleared: true, unknownFrameHidden: true }));
+}
+
+async function checkGhostJumps(host, guest) {
+  await Promise.all([settle(host), settle(guest)]);
+  await waitForGhost(host, (await readScene(guest)).kid);
+  await recordPrinceAndGhost(host);
+  await focusCanvas(guest);
+  await recordPrinceAndGhost(guest);
+  const jumpFrames = ["kid-78", "kid-79", "kid-81"];
+  for (let jump = 0; jump < 3; jump++) {
+    await pressUntil(guest, ["ArrowUp"], () => Phaser.GAMES[0].state.getCurrentState().kid.action === "jumpup");
+    await settle(guest);
+    await waitForGhost(host, (await readScene(guest)).kid);
+    // The live exchange can skip a simulation tick. Collect all three poses across jumps.
+    if (await frame(host).evaluate((names) => names.every((name) =>
+      window.ghostTraces.ghost.some(({ pose }) => pose?.length === 5 && pose[3] === name)), jumpFrames)) {
+      break;
+    }
+  }
+  const [sourceCrops, ghostJump] = await Promise.all([
+    frame(guest).evaluate(() => window.ghostTraces.prince.map(({ pose }) => pose).filter((pose) => pose?.length === 5)),
+    frame(host).evaluate(() => window.ghostTraces.ghost.filter(({ pose }) => pose))
+  ]);
+  const ghostCrops = ghostJump.filter(({ pose }) => pose.length === 5);
+  for (const frameName of jumpFrames) {
+    assert(ghostCrops.some(({ pose }) => pose[3] === frameName), `Vertical jump did not draw ${frameName}`);
+  }
+  for (const { pose, atlas } of ghostCrops) {
+    assert.equal(atlas, "carrera-ghost-silhouette");
+    assert(sourceCrops.some((source) => JSON.stringify(ghostPose(source)) === JSON.stringify(pose)));
+  }
+  assert.equal(ghostJump.at(-1).atlas, "shadow");
+  assert.equal(ghostJump.at(-1).pose.length, 4);
+  console.log(JSON.stringify({ check: "ghost-vertical-jump", route: new URL(host.url()).pathname,
+    croppedFrames: [...new Set(ghostCrops.map(({ pose }) => pose[3]))], returnedToFullShadowFrame: true }));
+
+  await pressUntil(guest, ["ArrowRight", "ArrowUp"], () => {
+    return /^(stand|run)jump$/.test(Phaser.GAMES[0].state.getCurrentState().kid.action);
+  });
+  const drawnJump = await frame(host).waitForFunction(() => window.ghostTraces.ghost.find(({ pose, atlas }) => {
+    if (!pose || atlas !== "shadow") {
+      return false;
+    }
+    const number = Number(pose[3].slice("shadow-".length));
+    return number >= 16 && number <= 44;
+  }));
+  const { pose: drawnPose } = await drawnJump.jsonValue();
+  const jumps = await frame(guest).evaluate(() => window.ghostTraces.prince.filter(({ action }) => /^(stand|run)jump$/.test(action)));
+  const observation = jumps.find(({ pose }) => pose && JSON.stringify(ghostPose(pose)) === JSON.stringify(drawnPose));
+  assert(observation, `Ghost jump ${drawnPose[3]} must come from an observed Prince jump`);
+  console.log(JSON.stringify({ check: "ghost-forward-jump", route: new URL(host.url()).pathname,
+    action: observation.action, drawnFrame: drawnPose[3] }));
+  await checkGhostFrames(host);
 }
 
 async function checkRoomsAndStaleGhost(host, guest, guestName, hostName) {
@@ -281,25 +419,12 @@ async function checkRoomsAndStaleGhost(host, guest, guestName, hostName) {
   await crossTo(host, "ArrowRight", 7, camera7);
   await waitForGhost(host, currentGuest.kid);
   const firstReappearance = await frame(host).evaluate(() => window.ghostTraces.ghost.find(({ pose }) => pose)?.pose);
-  assert.deepEqual(firstReappearance, [currentGuest.kid.x, currentGuest.kid.y, currentGuest.kid.face, currentGuest.kid.frame]);
+  const { x, y, face, frame: currentFrame } = currentGuest.kid;
+  assert.deepEqual(firstReappearance, ghostPose([x, y, face, currentFrame]));
   assert((await readScene(host)).drawnInViewport);
   assert.deepEqual((await readScene(host)).doors, hostStart.doors);
   await location(host, guestName, 7).waitFor({ state: "hidden" });
   await waitForGhost(guest, (await readScene(host)).kid);
-
-  await focusCanvas(guest);
-  await recordPrinceAndGhost(guest);
-  await pressUntil(guest, ["ArrowUp"], () => Phaser.GAMES[0].state.getCurrentState().kid.action === "jumpup");
-  await settle(guest);
-  await wait(250);
-  const [sourceCrops, ghostCrops] = await Promise.all([
-    frame(guest).evaluate(() => window.ghostTraces.prince.map(({ pose }) => pose).filter((pose) => pose?.length === 5)),
-    frame(host).evaluate(() => window.ghostTraces.ghost.map(({ pose }) => pose).filter((pose) => pose?.length === 5))
-  ]);
-  assert(sourceCrops.length && ghostCrops.length, "The regular jump should show a cropped Ghost frame");
-  for (const crop of ghostCrops) {
-    assert(sourceCrops.some((source) => JSON.stringify(source) === JSON.stringify(crop)));
-  }
 
   await crossTo(guest, "ArrowLeft", 20, camera20);
   await location(host, guestName, 20).waitFor();
@@ -312,8 +437,10 @@ async function checkRoomsAndStaleGhost(host, guest, guestName, hostName) {
   await waitForGhost(host, null);
   await waitForGhost(guest, null);
   console.log(JSON.stringify({ check: "ghost-rooms", route: new URL(host.url()).pathname, contexts: 2,
-    rooms: [20, 7], observerAndRunnerCrossedBothDirections: true, isolatedCameraAndDoors: true, croppedFrames: ghostCrops.length,
+    rooms: [20, 7], observerAndRunnerCrossedBothDirections: true, isolatedCameraAndDoors: true,
     staleAfterMs, duplicates, heartbeatStillActive: true }));
 }
 
-module.exports = { checkGhost, checkRoomsAndStaleGhost, readScene, recordPrinceAndGhost, settle, spawnInRoom20, waitForGhost };
+module.exports = {
+  checkGhost, checkGhostJumps, checkRoomsAndStaleGhost, readScene, recordPrinceAndGhost, settle, spawnInRoom, waitForGhost
+};

@@ -7,7 +7,8 @@ const { setTimeout: wait } = require("node:timers/promises");
 const { createPrototypeServer } = require("../prototype/server.cjs");
 const { dieAtFirstGuard, spawnAtLevelOneExit, climbLevelOneExit } = require("./support/prince-level-one.cjs");
 const {
-  checkGhost, checkRoomsAndStaleGhost, readScene, recordPrinceAndGhost, settle, spawnInRoom20, waitForGhost
+  checkGhost, checkGhostJumps, checkRoomsAndStaleGhost, readScene, recordPrinceAndGhost, settle, spawnInRoom,
+  waitForGhost
 } = require("./support/carrera-ghost.cjs");
 const useSitesWorker = process.argv.includes("--sites-worker");
 const useHosted = process.argv.includes("--hosted");
@@ -1151,7 +1152,11 @@ async function run() {
         await pair(browser, base, async (host, guest) => {
           await startRace(host, guest);
           await checkRoomsAndStaleGhost(host, guest, guestName, hostName);
-        }, { configureHost: (page) => spawnInRoom20(page, 18), configureGuest: (page) => spawnInRoom20(page, 17) });
+        }, { configureHost: (page) => spawnInRoom(page, 20, 18), configureGuest: (page) => spawnInRoom(page, 20, 17) });
+        await pair(browser, base, async (host, guest) => {
+          await startRace(host, guest);
+          await checkGhostJumps(host, guest);
+        }, { configureHost: (page) => spawnInRoom(page, 7, 4), configureGuest: (page) => spawnInRoom(page, 7, 3) });
         await pair(browser, base, async (host, guest) => {
           await startRace(host, guest);
           await checkRaceRetry(guest, host, guestName, true);

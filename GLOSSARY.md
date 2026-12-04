@@ -20,7 +20,7 @@ Tiempo de un participante al cruzar la **Meta**. Una Sala conserva una Marca por
 Comparación compartida de las Marcas y desenlaces de los dos participantes de una **Sala**.
 
 **Ghost**:
-Representación semitransparente del rival en **Carrera** que reproduce su posición, orientación y animación cuando se le puede ver en la **Habitación** del jugador. Carece de colisiones e interacción con el mundo local.
+Representación visual del rival en **Carrera** que reproduce su posición, orientación y animación cuando se le puede ver en la **Habitación** del jugador. Carece de colisiones e interacción con el mundo local.
 _Evitar_: segundo personaje interactivo de Carrera.
 
 **Nivel**:
