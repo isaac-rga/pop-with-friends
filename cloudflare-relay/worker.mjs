@@ -85,16 +85,17 @@ export class SignalingAttempt extends DurableObject {
       this.#end(4001, "expired");
       return status(410);
     }
-    const seat = lease.seats[claims.role];
+    const { role } = claims;
+    const seat = lease.seats[role];
     if (claims.seat !== seat.id || claims.revision !== seat.revision || claims.exp !== lease.exp) return status(403);
-    if (this.#sockets.has(claims.role)) return status(409);
+    if (this.#sockets.has(role)) return status(409);
 
     const [client, server] = Object.values(new WebSocketPair());
-    const member = { socket: server, sent: false, received: false, frames: 0, recent: [] };
+    const member = { socket: server, sent: false, acknowledged: false, frames: 0, recent: [] };
     // Standard WebSockets keep the lease in memory. A runtime restart ends the attempt.
     server.accept();
-    this.#sockets.set(claims.role, member);
-    server.addEventListener("message", ({ data }) => this.#message(claims.role, data));
+    this.#sockets.set(role, member);
+    server.addEventListener("message", ({ data }) => this.#message(role, data));
     server.addEventListener("close", () => this.#end(4002, "disconnected"));
     server.addEventListener("error", () => this.#end(4002, "disconnected"));
     if (this.#sockets.size === 2) {
@@ -127,8 +128,8 @@ export class SignalingAttempt extends DurableObject {
     }
     if (frame?.type === "received" && Object.keys(frame).length === 1) {
       if (!peer?.sent) return this.#send(member.socket, { type: "rejected" });
-      member.received = true;
-      if (peer.received) this.#end(1000, "complete");
+      member.acknowledged = true;
+      if (peer.acknowledged) this.#end(1000, "complete");
       return;
     }
     const type = role === "host" ? "offer" : "answer";

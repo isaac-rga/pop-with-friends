@@ -23,7 +23,9 @@ const seats = {
   guest: { id: "synthetic-guest", revision: 7 }
 };
 
-async function runtime({ origin = config.vars.ALLOWED_ORIGIN, persist } = {}) {
+async function runtime({ origin = config.vars.ALLOWED_ORIGIN, persist, withKey = true } = {}) {
+  const [{ name, class_name: className }] = config.durable_objects.bindings;
+  const useSQLite = config.migrations.some((migration) => migration.new_sqlite_classes?.includes(className));
   const mf = new Miniflare({
     host: "127.0.0.1",
     https: true,
@@ -34,9 +36,9 @@ async function runtime({ origin = config.vars.ALLOWED_ORIGIN, persist } = {}) {
     compatibilityDate: config.compatibility_date,
     bindings: {
       ALLOWED_ORIGIN: origin,
-      AUTHORITY_PUBLIC_KEY: authority.publicKey.export({ type: "spki", format: "der" }).toString("base64url")
+      ...(withKey ? { AUTHORITY_PUBLIC_KEY: authority.publicKey.export({ type: "spki", format: "der" }).toString("base64url") } : {})
     },
-    durableObjects: { ATTEMPTS: { className: "SignalingAttempt", useSQLite: true } },
+    durableObjects: { [name]: { className, useSQLite } },
     durableObjectsPersist: persist
   });
   try {

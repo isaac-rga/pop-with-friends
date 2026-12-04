@@ -1,7 +1,5 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { createServer } from "node:http";
-import { once } from "node:events";
 import { createRequire } from "node:module";
 import { test } from "node:test";
 import { protocol, runtime, scope, seatCapability } from "./support/cloudflare-relay.cjs";
@@ -11,15 +9,21 @@ const { chromium } = require("playwright-core");
 const { Miniflare, Log, LogLevel } = require("miniflare");
 const { sitesChromiumArgs } = require("./support/sites-runtime.cjs");
 async function browserSeats(t) {
-  const server = createServer((request, response) => {
-    if (request.url !== "/fixture") return response.writeHead(404).end();
-    response.writeHead(200, { "content-type": "text/html", "cache-control": "no-store" });
-    response.end("<!doctype html><title>Local signaling fixture</title>");
+  const site = new Miniflare({
+    host: "127.0.0.1", https: true, cf: false, log: new Log(LogLevel.NONE), modules: true,
+    script: `let sequence = 0;
+      export default { fetch(request) {
+        const headers = { 'cache-control': 'no-store' };
+        const path = new URL(request.url).pathname;
+        if (path === '/https-state') return Response.json({ sequence: ++sequence }, { headers });
+        if (path === '/fixture') return new Response('<!doctype html><title>Local signaling fixture</title>', {
+          headers: { ...headers, 'content-type': 'text/html' }
+        });
+        return new Response(null, { status: 404, headers });
+      } };`
   });
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  t.after(() => new Promise((resolve) => server.close(resolve)));
-  const origin = `http://127.0.0.1:${server.address().port}`;
+  t.after(() => site.dispose());
+  const origin = (await site.ready).origin;
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || "/usr/bin/chromium", args: sitesChromiumArgs });
   t.after(() => browser.close());
   const seats = await Promise.all(["host", "guest"].map(async (role) => {
@@ -43,23 +47,33 @@ async function browserSeats(t) {
 
 async function start({ page, role }, { endpoint, token, context, keys }) {
   await page.evaluate(async ({ endpoint, token, context, keys, protocol, role }) => {
-    const state = { transport: "HTTPS", phase: "waiting", received: false, wireBytes: 0 };
+    async function httpsSample() {
+      const response = await fetch("/https-state", { cache: "no-store" });
+      if (!response.ok) throw new Error("HTTPS fixture failed");
+      return (await response.json()).sequence;
+    }
+    const state = { firstSample: await httpsSample(), phase: "waiting", received: false, wireBytes: 0 };
     const encoder = new TextEncoder();
     const text = (type) => `synthetic:${type}:`.padEnd(6144, "x");
     const aad = (type) => encoder.encode(JSON.stringify(["fixture-v1", context, type]));
-    let cryptoKeys = await Promise.all(keys.map((key) =>
-      crypto.subtle.importKey("raw", new Uint8Array(key), "AES-GCM", false, ["encrypt", "decrypt"])));
+    let cryptoKeys = Object.fromEntries(await Promise.all(Object.entries(keys).map(async ([type, key]) =>
+      [type, await crypto.subtle.importKey("raw", new Uint8Array(key), "AES-GCM", false, ["encrypt", "decrypt"])])));
     const socket = new WebSocket(endpoint, [protocol, `cap.${token}`]);
-    const timeout = setTimeout(() => finish("fallback"), 6000);
-    function finish(phase) {
+    const timeout = setTimeout(() => void finish("fallback", "timeout"), 6000);
+    let terminal = false;
+    async function finish(phase, cause) {
+      if (terminal) return;
+      terminal = true;
       clearTimeout(timeout);
       cryptoKeys = undefined;
-      state.phase = phase;
       if (socket.readyState < WebSocket.CLOSING) socket.close();
+      if (phase === "fallback") state.fallbackSample = await httpsSample();
+      state.cause = cause;
+      state.phase = phase;
     }
-    socket.addEventListener("error", () => finish("fallback"));
+    socket.addEventListener("error", () => void finish("fallback", "socket error"));
     socket.addEventListener("close", ({ code, reason }) => {
-      finish(code === 1000 && reason === "complete" ? "signaled" : "fallback");
+      void finish(code === 1000 && reason === "complete" ? "signaled" : "fallback", code);
     });
     socket.addEventListener("message", async ({ data }) => {
       const frame = JSON.parse(data);
@@ -68,18 +82,18 @@ async function start({ page, role }, { endpoint, token, context, keys }) {
         return;
       }
       const peerType = role === "host" ? "answer" : "offer";
-      if (!cryptoKeys || frame.type !== peerType) return finish("fallback");
+      if (!cryptoKeys || frame.type !== peerType) return finish("fallback", "unexpected frame");
       try {
         const bytes = Uint8Array.from(atob(frame.ciphertext.replaceAll("-", "+").replaceAll("_", "/")), (value) => value.charCodeAt(0));
         const plain = await crypto.subtle.decrypt({
           name: "AES-GCM", iv: bytes.slice(0, 12), additionalData: aad(peerType)
-        }, cryptoKeys[peerType === "offer" ? 0 : 1], bytes.slice(12));
+        }, cryptoKeys[peerType], bytes.slice(12));
         if (!cryptoKeys) return;
         state.received = new TextDecoder().decode(plain) === text(peerType);
-        if (!state.received) return finish("fallback");
+        if (!state.received) return finish("fallback", "unexpected contents");
         socket.send(JSON.stringify({ type: "received" }));
       } catch {
-        finish("fallback");
+        await finish("fallback", "decrypt error");
       }
     });
     window.signalFixture = {
@@ -88,7 +102,7 @@ async function start({ page, role }, { endpoint, token, context, keys }) {
         const type = role === "host" ? "offer" : "answer";
         const iv = crypto.getRandomValues(new Uint8Array(12));
         const cipher = new Uint8Array(await crypto.subtle.encrypt(
-          { name: "AES-GCM", iv, additionalData: aad(type) }, cryptoKeys[role === "host" ? 0 : 1], encoder.encode(text(type))
+          { name: "AES-GCM", iv, additionalData: aad(type) }, cryptoKeys[type], encoder.encode(text(type))
         ));
         if (!cryptoKeys) return;
         const ciphertext = btoa(String.fromCharCode(...iv, ...cipher)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
@@ -105,7 +119,7 @@ async function openPair(relay, seats, context) {
   assert.equal(arm.status, 201);
   const { epoch } = await arm.json();
   const endpoint = relay.base.replace("https:", "wss:") + "/signal";
-  const keys = [Array.from(randomBytes(32)), Array.from(randomBytes(32))];
+  const keys = { offer: Array.from(randomBytes(32)), answer: Array.from(randomBytes(32)) };
   await Promise.all(seats.map((seat) => start(seat, { endpoint, token: seatCapability(context, epoch, seat.role), context, keys })));
   await Promise.all(seats.map(({ page }) => page.waitForFunction(() => window.signalFixture.state.phase === "ready", null, { timeout: 3000 })));
   return endpoint;
@@ -130,7 +144,8 @@ test("two Chromium contexts encrypt and decrypt both directions through the real
   for (const state of await statesAt(seats, "signaled")) {
     assert.equal(state.received, true);
     assert(state.wireBytes > 8192 && state.wireBytes < 12 * 1024);
-    assert.equal(state.transport, "HTTPS");
+    assert.equal(state.cause, 1000);
+    assert.equal(state.fallbackSample, undefined);
   }
   for (const { socketUrls, handshakeStatuses } of seats) {
     assert.deepEqual(socketUrls, [endpoint]);
@@ -145,7 +160,10 @@ test("both browser contexts simulate HTTPS fallback on authoritative revocation"
   const context = scope();
   const endpoint = await openPair(relay, seats, context);
   assert.equal((await relay.control("revoke", context)).status, 204);
-  for (const state of await statesAt(seats, "fallback")) assert.equal(state.transport, "HTTPS");
+  for (const state of await statesAt(seats, "fallback")) {
+    assert.equal(state.cause, 4003);
+    assert(state.fallbackSample > state.firstSample);
+  }
   for (const { socketUrls } of seats) assert.deepEqual(socketUrls, [endpoint]);
 });
 
@@ -158,9 +176,12 @@ test("both browser contexts keep HTTPS on simulated provider quota exhaustion", 
   const endpoint = (await provider.ready).origin.replace("https:", "wss:") + "/signal";
   const { seats } = await browserSeats(t);
   const context = scope();
-  const keys = [Array.from(randomBytes(32)), Array.from(randomBytes(32))];
+  const keys = { offer: Array.from(randomBytes(32)), answer: Array.from(randomBytes(32)) };
   await Promise.all(seats.map((seat) => start(seat, { endpoint, token: "synthetic", context, keys })));
-  for (const state of await statesAt(seats, "fallback")) assert.equal(state.transport, "HTTPS");
+  for (const state of await statesAt(seats, "fallback")) {
+    assert.equal(state.cause, "socket error");
+    assert(state.fallbackSample > state.firstSample);
+  }
   for (const { socketUrls, handshakeStatuses } of seats) {
     assert.deepEqual(socketUrls, [endpoint]);
     assert.deepEqual(handshakeStatuses, [429]);

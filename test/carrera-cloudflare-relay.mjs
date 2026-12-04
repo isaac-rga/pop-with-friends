@@ -46,11 +46,20 @@ test("the two authorized seats exchange live envelopes and both acknowledge rece
   assert.deepEqual(guest.frames, [{ type: "ready" }, offer]);
   assert.deepEqual(host.frames, [{ type: "ready" }]);
   guest.send({ type: "received" });
+  guest.send({ type: "received" });
   guest.send(answer);
   await until(() => has(host, "answer"));
   assert.deepEqual(host.frames, [{ type: "ready" }, answer]);
   host.send({ type: "received" });
   assert.deepEqual((await Promise.all([host.closed, guest.closed])).map(({ code }) => code), [1000, 1000]);
+});
+
+test("without an authority key no signed request can arm the relay or join", { timeout: 12_000 }, async (t) => {
+  const relay = await runtime({ withKey: false });
+  t.after(relay.close);
+  const context = scope();
+  assert.equal((await relay.control("arm", context)).status, 503);
+  assert.equal((await relay.upgrade(seatCapability(context, context.attempt, "host"))).status, 503);
 });
 
 test("a seat needs the correct signed scope and exact browser origin before it can upgrade", { timeout: 12_000 }, async (t) => {
@@ -216,12 +225,16 @@ test("an actual Workerd restart with the same SQLite directory cannot resume an 
   relay = await runtime({ persist });
   assert.equal((await relay.upgrade(seatCapability(context, epoch, "host"))).status, 410);
   assert.equal((await relay.upgrade(seatCapability(context, epoch, "guest"))).status, 410);
-  const fresh = { ...context, attempt: scope().attempt };
-  const freshEpoch = await arm(relay, fresh);
-  const freshHost = await connect(relay, fresh, freshEpoch, "host");
-  const freshGuest = await connect(relay, fresh, freshEpoch, "guest");
+  // Rearm the exact same object only in this fixture to test isolation across generations.
+  const freshEpoch = await arm(relay, context);
+  assert.notEqual(freshEpoch, epoch);
+  assert.equal((await relay.upgrade(seatCapability(context, epoch, "host"))).status, 410);
+  assert.equal((await relay.upgrade(seatCapability(context, epoch, "guest"))).status, 410);
+  const freshHost = await connect(relay, context, freshEpoch, "host");
+  const freshGuest = await connect(relay, context, freshEpoch, "guest");
   await until(() => has(freshHost, "ready") && has(freshGuest, "ready"));
   freshGuest.send(answer);
   await until(() => has(freshGuest, "rejected"));
+  assert.deepEqual(freshHost.frames, [{ type: "ready" }]);
   assert.deepEqual(freshGuest.frames, [{ type: "ready" }, { type: "rejected" }]);
 });
