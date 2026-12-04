@@ -8,7 +8,7 @@ async function openRuntime({ dual = false } = {}) {
   const root = path.resolve(__dirname, "../..");
   const output = path.join(root, "dist");
   const manifest = JSON.parse(await readFile(path.join(output, ".openai/hosting.json"), "utf8"));
-  const binding = manifest.d1.binding;
+  const binding = manifest.d1;
   const options = {
     modules: true,
     scriptPath: path.join(output, "server/index.js"),

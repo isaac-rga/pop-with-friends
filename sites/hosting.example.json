@@ -1,4 +1,3 @@
 {
-  "d1": { "binding": "DB" },
-  "r2": null
+  "d1": "DB"
 }

@@ -5,15 +5,17 @@ const { chromium } = require("playwright");
 const { performance } = require("node:perf_hooks");
 const { createPrototypeServer } = require("../prototype/server.cjs");
 const useSitesWorker = process.argv.includes("--sites-worker");
+const useHosted = process.argv.includes("--hosted");
+const hostName = "Anfitrión de prueba";
+const guestName = "Invitado de prueba";
 
-async function enter(page, url, name, button) {
-  await page.goto(url);
+async function takeSeat(page, name, button) {
   await page.getByLabel("Tu nombre").fill(name);
   await page.getByRole("button", { name: button, exact: true }).click();
   await page.getByRole("heading", { name: "Tu sala" }).waitFor();
 }
 
-async function pair(browser, base, check, configureGuest) {
+async function pair(browser, base, check, { configureGuest, hosted } = {}) {
   const first = await browser.newContext();
   const second = await browser.newContext();
   try {
@@ -48,14 +50,35 @@ async function pair(browser, base, check, configureGuest) {
     for (const page of [host, guest]) {
       page.setDefaultTimeout(15000);
       page.on("pageerror", (error) => errors.push(error.message));
+      hosted?.watch(page);
     }
     await configureGuest?.(guest);
-    // Inject conflicting solo query presets to verify they don't alter the frame's level.
-    await enter(host, base + "carrera.html?level=4&health=10&strength=0", "Anfitrión", "Crear sala");
+    if (hosted) {
+      await hosted.openHome(host);
+      await host.getByRole("link", { name: "Entrar a Carrera", exact: true }).click();
+      assert.equal(host.url(), base + "carrera.html");
+    } else {
+      // Conflicting solo presets must not alter Carrera's initial state.
+      await host.goto(base + "carrera.html?level=4&health=10&strength=0");
+    }
+    await takeSeat(host, hostName, "Crear sala");
     const invitation = new URL(await host.getByLabel("Enlace de invitación").inputValue());
-    invitation.search = "?level=3&health=5&strength=50";
-    await enter(guest, invitation.href, "Invitado", "Entrar a la sala");
-    await check(host, guest);
+    assert.equal(invitation.origin, new URL(base).origin);
+    assert.match(invitation.hash, /^#invitation=[A-Za-z0-9_-]{32}$/);
+    if (!hosted) {
+      invitation.search = "?level=3&health=5&strength=50";
+    }
+    await guest.goto(invitation.href);
+    await takeSeat(guest, guestName, "Entrar a la sala");
+    if (hosted) {
+      for (const page of [host, guest]) {
+        const roster = page.getByRole("list", { name: "Jugadores" });
+        await roster.getByText(hostName, { exact: true }).waitFor();
+        await roster.getByText(guestName, { exact: true }).waitFor();
+        assert.equal(await roster.getByRole("listitem").count(), 2);
+      }
+    }
+    await check(host, guest, invitation.href);
     assert.deepEqual(errors, []);
   } finally {
     await Promise.all([first.close(), second.close()]);
@@ -118,6 +141,9 @@ async function measure(host, guest, trial, route, delayMap) {
   const deltaMs = Math.abs(hostStart - guestStart);
   const uncertaintyMs = clocks.reduce((sum, clock) => sum + clock.uncertainty, 0);
   const upperMs = deltaMs + uncertaintyMs;
+  process.stdout.write(JSON.stringify({
+    check: "first-world-tick", trial, route, deltaMs, uncertaintyMs, upperMs, initial: ticks[0][0].initial
+  }) + "\n");
   assert(upperMs <= 500, `Observed delta upper bound ${upperMs.toFixed(2)} ms exceeds 500 ms`);
   assert(Math.min(hostStart, guestStart) - before >= 3000 - uncertaintyMs, "started before three seconds elapsed");
 
@@ -143,10 +169,6 @@ async function measure(host, guest, trial, route, delayMap) {
     await host.keyboard.up("ArrowRight");
   }
   assert.equal(await position(guest), guestX);
-
-  process.stdout.write(JSON.stringify({
-    check: "first-world-tick", trial, route, deltaMs, uncertaintyMs, upperMs, initial: ticks[0][0].initial
-  }) + "\n");
 }
 
 async function cancelBeforeStart(host, guest, depart, restored) {
@@ -204,14 +226,147 @@ async function departureAfterStart(host, guest) {
   await guest.getByRole("button", { name: "Crear sala", exact: true }).waitFor();
 }
 
+function hostedURL() {
+  assert(!useSitesWorker && process.env.CARRERA_HOSTED_URL);
+  const url = new URL(process.env.CARRERA_HOSTED_URL);
+  const local = url.hostname === "127.0.0.1" || url.hostname === "[::1]" || url.hostname === "localhost";
+  assert(url.protocol === "https:" || (local && url.protocol === "http:"));
+  assert(url.pathname === "/" && !url.search && !url.hash && !url.username && !url.password);
+  return { base: url.href, mode: local ? "loopback" : "hosted" };
+}
+
+function hostedDiagnostics(base) {
+  const failures = new Set();
+  return {
+    stage: "chromium",
+    failures,
+    watch(page) {
+      // Avoid raw Playwright errors: invitation URLs and join paths contain credentials.
+      page.on("requestfailed", (request) => {
+        const code = /^net::ERR_[A-Z_]+$/.test(request.failure()?.errorText) && request.failure().errorText;
+        if (code && code !== "net::ERR_ABORTED") failures.add(code);
+      });
+      page.on("response", (response) => {
+        if (response.status() < 400 || failures.size >= 12) return;
+        const pathname = new URL(response.url()).pathname;
+        if (pathname.startsWith("/api/carrera/")) failures.add(`HTTP ${response.status()} API Carrera`);
+        if (["/", "/carrera.html", "/jugar.html", "/assets/maps/level1.json"].includes(pathname)) {
+          failures.add(`HTTP ${response.status()} ${pathname}`);
+        }
+      });
+    },
+    async openHome(page) {
+      const response = await page.goto(base);
+      assert(response?.ok());
+      assert.equal(page.url(), base);
+    }
+  };
+}
+
+async function rejectThird(browser, invitation, diagnostics) {
+  const context = await browser.newContext();
+  try {
+    const page = await context.newPage();
+    diagnostics.watch(page);
+    page.setDefaultTimeout(15000);
+    await page.goto(invitation);
+    await page.getByLabel("Tu nombre").fill("Tercero de prueba");
+    await page.getByRole("button", { name: "Entrar a la sala", exact: true }).click();
+    await page.getByRole("alert").filter({ hasText: "Esta sala ya tiene dos jugadores." }).waitFor();
+    assert.equal(await page.getByRole("list", { name: "Jugadores" }).count(), 0);
+    for (const name of [hostName, guestName]) {
+      assert.equal(await page.getByText(name, { exact: true }).count(), 0);
+    }
+  } finally {
+    await context.close();
+  }
+}
+
+async function playSolo(browser, diagnostics) {
+  const context = await browser.newContext();
+  try {
+    const page = await context.newPage();
+    page.setDefaultTimeout(15000);
+    diagnostics.watch(page);
+    let pageErrors = 0;
+    let failedAssets = 0;
+    page.on("pageerror", () => { pageErrors++; });
+    const isGameAsset = (url) => /^\/(lib|assets|src)\//.test(new URL(url).pathname);
+    page.on("response", (response) => {
+      if (response.status() >= 400 && isGameAsset(response.url())) failedAssets++;
+    });
+    page.on("requestfailed", (request) => {
+      if (request.failure()?.errorText !== "net::ERR_ABORTED" && isGameAsset(request.url())) failedAssets++;
+    });
+    await diagnostics.openHome(page);
+    diagnostics.stage = "solo-press-to-start";
+    await page.getByRole("link", { name: "Jugar", exact: true }).click();
+    await page.waitForSelector("#gameContainer canvas");
+    await page.waitForFunction(() => {
+      return window.Phaser?.GAMES?.[0]?.state.getCurrentState()?.text?.text === "Press to Start";
+    }, null, { timeout: 30000 });
+    diagnostics.stage = "solo-level-1";
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(200);
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => {
+      const state = window.Phaser?.GAMES?.[0]?.state.getCurrentState();
+      return state?.level?.number === 1 && state.kid?.action === "stand";
+    }, null, { timeout: 30000 });
+    assert.equal(new URL(page.url()).pathname, "/jugar.html");
+    if (failedAssets || pageErrors) {
+      diagnostics.failures.add(`Failed game assets: ${failedAssets}; page errors: ${pageErrors}`);
+      assert.fail("Solo had resource or script errors");
+    }
+  } finally {
+    await context.close();
+  }
+}
+
+async function runHosted(browser, base, mode, hosted) {
+  hosted.stage = "homepage";
+  await playSolo(browser, hosted);
+  console.log(JSON.stringify({ check: "solo", mode, pressToStart: true, level: 1 }));
+  // Exactly six serial room creations. There is no retry or overload scenario.
+  for (let trial = 1; trial <= 3; trial++) {
+    hosted.stage = "pair-" + trial;
+    await pair(browser, base, async (host, guest, invitation) => {
+      if (trial === 1) {
+        hosted.stage = "third-seat";
+        await rejectThird(browser, invitation, hosted);
+        console.log(JSON.stringify({ check: "third-seat", mode, rejected: true, rosterHidden: true }));
+      }
+      hosted.stage = "first-world-tick-" + trial;
+      await measure(host, guest, trial, mode);
+    }, { hosted });
+  }
+  for (const role of ["host", "guest"]) {
+    hosted.stage = "reload-" + role;
+    await pair(browser, base, (host, guest) => cancelBeforeStart(host, guest,
+      { role, action: (page) => page.reload() }, async () => {}), { hosted });
+    console.log(JSON.stringify({ check: "pre-start-reload", mode, role, canceled: true, seatRecovered: true }));
+  }
+  hosted.stage = "departure-after-start";
+  await pair(browser, base, departureAfterStart, { hosted });
+  console.log(JSON.stringify({ check: "departure-after-start", mode, rivalDisconnected: true, survivorCanPlay: true }));
+  console.log(JSON.stringify({ mode, result: "passed", roomsCreated: 6 }));
+}
+
 async function run() {
-  const trials = Number(process.env.CARRERA_TRIALS || 3);
+  const trials = useHosted ? 3 : Number(process.env.CARRERA_TRIALS || 3);
   assert(Number.isInteger(trials) && trials > 0, "CARRERA_TRIALS must be a positive integer");
+  const target = useHosted ? hostedURL() : null;
+  const diagnostics = target && hostedDiagnostics(target.base);
   const browser = await chromium.launch({
     executablePath: process.env.CHROMIUM_PATH || "/usr/bin/chromium", headless: true, args: ["--no-sandbox"]
   });
   try {
     process.stdout.write(JSON.stringify({ chromium: browser.version(), node: process.version }) + "\n");
+    if (target) {
+      console.log(JSON.stringify(target));
+      await runHosted(browser, target.base, target.mode, diagnostics);
+      return;
+    }
     for (const basePath of useSitesWorker ? [""] : ["", "/pop-with-friends"]) {
       const runtime = useSitesWorker ? await require("./support/sites-runtime.cjs").openRuntime() : null;
       const server = runtime ? null : createPrototypeServer({ basePath });
@@ -226,11 +381,11 @@ async function run() {
           const delayMap = { seen: new Promise((resolve) => { seen = resolve; }), release: () => release() };
           const mapGate = new Promise((resolve) => { release = resolve; });
           await pair(browser, base, (host, guest) => measure(host, guest, trial, basePath || "/", delayMap),
-            (page) => page.route("**/assets/maps/level1.json", async (route) => {
+            { configureGuest: (page) => page.route("**/assets/maps/level1.json", async (route) => {
               seen();
               await mapGate;
               await route.continue();
-            }));
+            }) });
         }
         await pair(browser, base, async (host, guest) => {
           await guest.getByText("No se pudo cargar el nivel 1.", { exact: false }).waitFor();
@@ -239,7 +394,7 @@ async function run() {
           await ready(host).click();
           await host.getByText("Esperando a que tu rival pulse Listo.").waitFor();
           assert.equal(await guest.evaluate(() => window.raceTicks.length), 0);
-        }, (page) => page.route("**/assets/maps/level1.json", (route) => route.abort()));
+        }, { configureGuest: (page) => page.route("**/assets/maps/level1.json", (route) => route.abort()) });
         for (const role of ["host", "guest"]) {
           await pair(browser, base, (host, guest) => cancelBeforeStart(host, guest,
             { role, action: (page) => page.reload() }, async () => {}));
@@ -263,9 +418,21 @@ async function run() {
         }
       }
     }
+  } catch (error) {
+    if (!diagnostics) throw error;
+    console.error(JSON.stringify({
+      mode: target.mode, stage: diagnostics.stage, result: "failed",
+      failures: [...diagnostics.failures], timedOut: error.name === "TimeoutError"
+    }));
+    process.exitCode = 1;
   } finally {
     await browser.close();
   }
 }
 
-run().catch((error) => { process.stderr.write(`${error.stack}\n`); process.exitCode = 1; });
+run().catch((error) => {
+  process.stderr.write(useHosted
+    ? 'No se pudo iniciar Chromium o la configuración es inválida. Usa CARRERA_HOSTED_URL con un origen HTTPS.\n'
+    : `${error.stack}\n`);
+  process.exitCode = 1;
+});

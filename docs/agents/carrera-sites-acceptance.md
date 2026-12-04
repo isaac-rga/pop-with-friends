@@ -1,6 +1,21 @@
 # Aceptación de Carrera en el Site público
 
-El [ticket 06](../../.scratch/carrera-sala-privada/issues/06-aceptacion-privada.md) sigue pendiente de una ruta funcional en ChatGPT Sites y de la prueba coordinada con dos visitantes sin sesión de ChatGPT. Las pruebas de Chromium en loopback cubren el flujo local en contextos separados. La audiencia pública ya configurada se conserva.
+El [ticket 06](../../.scratch/carrera-sala-privada/issues/06-aceptacion-privada.md) requiere validar la URL publicada en contextos de navegador sin sesión de ChatGPT y comprobar el mantenimiento de D1 en el hosting. La audiencia pública ya configurada se conserva.
+
+## Suite Chromium en la URL publicada
+
+Con Playwright y Chromium disponibles, ejecutar una sola instancia de la suite contra un origen HTTPS sin ruta, parámetros ni credenciales. El equipo puede usar el mismo comando desde una máquina que tenga acceso al Site.
+
+```sh
+CARRERA_HOSTED_URL=https://pop-with-friends.sacruiz.chatgpt.site \
+  CHROMIUM_PATH=/usr/bin/chromium npm run test:sites:hosted
+```
+
+La suite navega desde la portada, verifica **Jugar** y comprueba la Sala desde dos contextos Chromium nuevos. En el primero de los tres ensayos de arranque usa un tercer contexto para confirmar que no puede reclamar un asiento ni ver el listado. Luego prueba una recarga previa al inicio por cada rol y una recarga posterior al inicio. Crea como máximo seis Salas con apodos sintéticos, de forma serial y sin reintentos. Esperar al menos un minuto entre repeticiones y evitar ejecuciones simultáneas. El registro JSON omite invitaciones, credenciales y cuerpos. El modo `loopback` sirve para verificar el guion localmente.
+
+Cada ensayo registra el primer paso jugable del nivel 1 con `performance.now()` en ambos contextos. Ocho sondas por contexto relacionan su reloj con el reloj monotónico del runner justo antes del arranque. Se elige la sonda más rápida de cada contexto y se suman las mitades de sus tiempos de ida y vuelta como incertidumbre. El campo `upperMs` suma esa incertidumbre a la diferencia observada. Los tres ensayos deben dar `upperMs` ≤500 ms. El guion también comprueba la cuenta de tres segundos, las mismas condiciones iniciales y el movimiento independiente.
+
+El límite de admisión, la expiración completa de los asientos y el disparador de purga de D1 requieren comprobaciones adicionales. La suite alojada evita inducir carga o manipular el reloj del Site.
 
 ## Requisitos del entorno compartido
 

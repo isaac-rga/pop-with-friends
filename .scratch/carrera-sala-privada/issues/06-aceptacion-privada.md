@@ -6,7 +6,7 @@
 
 **Status:** blocked
 
-- [ ] Se revisa primero cómo llevar el estado compartido al Site público existente; el prototipo local no fija un proveedor ni acredita compatibilidad con Sites.
+- [x] Se prepara el Worker con D1 para compartir el estado en el Site público existente.
 - [ ] Solo con autorización de despliegue se prueba el mismo SHA en la ruta real con dos perfiles separados y sin sesión de ChatGPT, conservando la audiencia pública.
 - [ ] Se verifica invitación, capacidad, preparación, arranque ≤500 ms, reserva previa de 60 segundos y comportamiento posterior a la desconexión.
 - [ ] Se registra método de medición, incertidumbre, navegadores, versiones, SHA de GitHub y versión del sitio; se verifica que los nombres y el estado de la Sala sean exclusivos de sus participantes.
@@ -16,4 +16,6 @@
 
 ## Comments
 
-El Worker con D1 local admite visitantes anónimos y mantiene las Salas por invitación. El [procedimiento de empaquetado](../../../docs/agents/carrera-sites-runbook.md) conserva la configuración pública del Site y usa su fuente privada. Queda por verificar el paquete y las migraciones en Sites y repetir el [guion en la URL alojada](../../../docs/agents/carrera-sites-acceptance.md) con dos visitantes sin sesión.
+Se informó que el despliegue de la versión 3 terminó con éxito. El SHA de aplicación es `35861f62bf0ff369bcb97d7a2be124e2527df2e3` y el SHA del Site es `46b6ca697c190bb79207e35ba760b6ce76c95472`. El [procedimiento de empaquetado](../../../docs/agents/carrera-sites-runbook.md) incorpora el formato de manifiesto que aceptó Sites.
+
+El primer intento del [guion alojado](../../../docs/agents/carrera-sites-acceptance.md) con Chromium 156 en devtest falló al abrir la portada con `net::ERR_TUNNEL_CONNECTION_FAILED`. El proxy devolvió 403 al comando CONNECT. El intento no creó Salas. Los escenarios funcionales, las mediciones y la limpieza en el Site quedan pendientes de verificación.
