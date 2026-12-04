@@ -25,6 +25,15 @@
     <link type="text/css" rel="stylesheet" href="assets/web/game.css" />
     <script type="text/javascript">
       console.log("%cSource: https://github.com/oklemenz/PrinceJS", "color: blue; font-size:20px; font-weight: bold;");
+      let carreraScriptFailed = false;
+      if (window.frameElement?.hasAttribute("data-carrera-level")) {
+        // Engine scripts load before Phaser can report its own asset errors.
+        window.addEventListener("error", ({ target }) => {
+          if (target instanceof HTMLScriptElement && target.src) {
+            carreraScriptFailed = true;
+          }
+        }, true);
+      }
     </script>
     <script src="lib/phaser.min.js"></script>
     <script src="src/Boot.js"></script>
@@ -68,6 +77,10 @@
         const frame = window.frameElement;
         const carrera = frame?.hasAttribute("data-carrera-level");
         document.documentElement.classList.toggle("carrera-game", carrera === true);
+        if (carreraScriptFailed) {
+          frame.dispatchEvent(new CustomEvent("carrera:failed", { detail: "asset" }));
+          return;
+        }
         let game;
         try {
           game = new Phaser.Game(640, 400, Phaser.AUTO, "gameContainer", null, false, false);

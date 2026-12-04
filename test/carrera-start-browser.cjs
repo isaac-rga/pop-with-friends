@@ -1223,6 +1223,8 @@ async function run() {
           }
         }
         if (!ghostOnly) {
+          await checkHostPreloadFailure(browser, base, "**/src/LevelBuilder.js", { status: 503 },
+            "No se pudo cargar el nivel 1. Falló la carga de un recurso del juego.");
           await checkHostPreloadFailure(browser, base, "**/jugar.html",
             { status: 503, contentType: "text/html", body: "<p>Servicio no disponible</p>" },
             "No se pudo cargar el nivel 1. Falló el inicio del juego.");
