@@ -1,5 +1,9 @@
 const GHOST_SILHOUETTE = "carrera-ghost-silhouette";
 
+function shadowCounterpart(cache, princeFrame) {
+  return cache.getFrameByName("shadow", `shadow-${princeFrame.name.slice(4)}`);
+}
+
 function cacheGhostSilhouette(cache) {
   const prince = cache.getImage("kid");
   const mask = document.createElement("canvas");
@@ -84,15 +88,17 @@ export function registerRaceGame(game, frame) {
 
   function clearGhostPath(from, to) {
     const room = level.level.rooms[from.room];
-    const fromFrame = game.cache.getFrameByName("kid", from.frame);
-    const toFrame = game.cache.getFrameByName("kid", to.frame);
+    const { cache } = game;
+    const fromFrame = cache.getFrameByName("kid", from.frame);
+    const toFrame = cache.getFrameByName("kid", to.frame);
     if (!room || !fromFrame || !toFrame) {
       return false;
     }
-    // Test the whole swept sprite against the local barriers. Use full frames
-    // so that a crop or a gate in a different state cannot create a shortcut.
-    const width = Math.max(fromFrame.sourceSizeW, toFrame.sourceSizeW);
-    const height = Math.max(fromFrame.sourceSizeH, toFrame.sourceSizeH);
+    // Include the real Ghost art and the original Prince bounds, even with a crop.
+    const fromShadow = shadowCounterpart(cache, fromFrame);
+    const toShadow = shadowCounterpart(cache, toFrame);
+    const width = Math.max(fromFrame.sourceSizeW, toFrame.sourceSizeW, fromShadow?.sourceSizeW ?? 0, toShadow?.sourceSizeW ?? 0);
+    const height = Math.max(fromFrame.sourceSizeH, toFrame.sourceSizeH, fromShadow?.sourceSizeH ?? 0, toShadow?.sourceSizeH ?? 0);
     const left = Math.min(from.x, to.x) - (from.face === 1 ? width : 0);
     const right = Math.max(from.x, to.x) + (from.face === -1 ? width : 0);
     const top = Math.min(from.y, to.y) - height;
@@ -127,7 +133,7 @@ export function registerRaceGame(game, frame) {
       return;
     }
 
-    const shadowFrame = cache.getFrameByName("shadow", `shadow-${princeFrame.name.slice(4)}`);
+    const shadowFrame = shadowCounterpart(cache, princeFrame);
     const selected = shadowFrame ?? princeFrame;
     const atlas = shadowFrame ? "shadow" : GHOST_SILHOUETTE;
     const changedFrame = ghost.key !== atlas || ghost.frameName !== selected.name;

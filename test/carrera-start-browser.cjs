@@ -7,7 +7,7 @@ const { setTimeout: wait } = require("node:timers/promises");
 const { createPrototypeServer } = require("../prototype/server.cjs");
 const { dieAtFirstGuard, spawnAtLevelOneExit, climbLevelOneExit } = require("./support/prince-level-one.cjs");
 const {
-  checkGhost, checkGhostJumps, checkRoomsAndStaleGhost, readScene, recordPrinceAndGhost, settle, spawnInRoom,
+  captureGhostSweep, checkGhost, checkGhostJumps, checkRoomsAndStaleGhost, readScene, recordPrinceAndGhost, settle, spawnInRoom,
   waitForGhost
 } = require("./support/carrera-ghost.cjs");
 const useSitesWorker = process.argv.includes("--sites-worker");
@@ -916,7 +916,7 @@ async function checkRaceLimitWithoutReplies(host, guest, ageRaceStart) {
 }
 
 async function checkSoloFinish(browser, base) {
-  const page = await browser.newPage();
+  const page = await browser.newPage({ ignoreHTTPSErrors: useSitesWorker });
   try {
     await spawnAtLevelOneExit(page);
     await page.goto(base + "jugar.html");
@@ -1159,12 +1159,17 @@ async function run() {
       try {
         await pair(browser, base, async (host, guest) => {
           await startRace(host, guest);
+          if (useSitesWorker) {
+            const sweep = await host.waitForFunction(() => window.ghostSweep);
+            assert.deepEqual(await sweep.jsonValue(), { inside: true, crossesEdge: false });
+            console.log(JSON.stringify({ check: "ghost-shadow-sweep", atlas: "shadow-151", crossesEdge: false }));
+          }
           const first = await checkGhost(host, guest, useSitesWorker);
           const second = await checkGhost(guest, host, useSitesWorker);
           if (useSitesWorker) {
             assert(first + second > 0, "The Sites Worker must draw movement between observed poses");
           }
-        });
+        }, { configureHost: useSitesWorker ? captureGhostSweep : undefined });
         await pair(browser, base, async (host, guest) => {
           await startRace(host, guest);
           await checkRoomsAndStaleGhost(host, guest, guestName, hostName);

@@ -242,6 +242,25 @@ async function spawnInRoom(page, room, location) {
   });
 }
 
+async function captureGhostSweep(page) {
+  await page.addInitScript(() => {
+    document.addEventListener("carrera:ghost-sampler", (event) => {
+      const sample = event.detail;
+      Object.defineProperty(event, "detail", { value(canTraverse) {
+        if (!window.ghostSweep) {
+          // An empty row in room 20. Shadow-151 is eight pixels wider than kid-151.
+          const from = { room: 20, x: 289, y: 55, face: -1, frame: "kid-151" };
+          window.ghostSweep = {
+            inside: canTraverse({ ...from, x: 270 }, { ...from, x: 273 }),
+            crossesEdge: canTraverse(from, { ...from, x: 292 })
+          };
+        }
+        return sample(canTraverse);
+      } });
+    }, { capture: true, once: true });
+  });
+}
+
 async function crossTo(page, key, room, cameraX) {
   await focusCanvas(page);
   // The camera can switch a tick before the Prince changes logical Habitación.
@@ -474,5 +493,6 @@ async function checkRoomsAndStaleGhost(host, guest, guestName, hostName) {
 }
 
 module.exports = {
-  checkGhost, checkGhostJumps, checkRoomsAndStaleGhost, readScene, recordPrinceAndGhost, settle, spawnInRoom, waitForGhost
+  captureGhostSweep, checkGhost, checkGhostJumps, checkRoomsAndStaleGhost, readScene, recordPrinceAndGhost, settle,
+  spawnInRoom, waitForGhost
 };

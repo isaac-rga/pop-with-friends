@@ -25,7 +25,7 @@ export function createGhostExchange(frame, request, indicator, onIntermittent, t
   let expiryTimer;
   let displayedPose;
   let timeline;
-  let hasArt;
+  let canRenderPose;
   let stopped = false;
   let transport;
   const direct = trial ? createDirectGhost({
@@ -92,7 +92,7 @@ export function createGhostExchange(frame, request, indicator, onIntermittent, t
 
   function acceptDirect(sample) {
     const receivedAt = performance.now();
-    if (stopped || !validGhostSample(sample) || (sample.pose && !hasArt?.(sample.pose)) ||
+    if (stopped || !validGhostSample(sample) || (sample.pose && !canRenderPose?.(sample.pose)) ||
         !Number.isFinite(earliestRoomStart) || sample.observedMs > receivedAt - earliestRoomStart) {
       return undefined;
     }
@@ -119,7 +119,7 @@ export function createGhostExchange(frame, request, indicator, onIntermittent, t
   }
 
   frame.addEventListener("carrera:loaded", ({ detail }) => {
-    hasArt = detail;
+    canRenderPose = detail;
   }, { once: true });
 
   frame.addEventListener("carrera:pose", ({ detail: { room, life, pose } }) => {
