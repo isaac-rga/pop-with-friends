@@ -20,12 +20,16 @@ Tiempo de un participante al cruzar la **Meta**. Una Sala conserva una Marca por
 Comparación compartida de las Marcas y desenlaces de los dos participantes de una **Sala**.
 
 **Ghost**:
-Representación visible del rival en **Carrera** que no colisiona ni activa elementos del mundo del otro jugador.
+Representación semitransparente del rival en **Carrera** que reproduce su posición, orientación y animación cuando se le puede ver en la **Habitación** del jugador. Carece de colisiones e interacción con el mundo local.
 _Evitar_: segundo personaje interactivo de Carrera.
 
 **Nivel**:
 Etapa jugable de la campaña; en **Carrera**, cada nivel constituye una contrarreloj independiente.
 _Evitar_: habitación como sinónimo de nivel.
+
+**Habitación**:
+Espacio jugable identificado dentro de un **Nivel**, como la Habitación en la que se encuentra cada participante de **Carrera**. Su número identifica el lugar.
+_Evitar_: sala como sinónimo de habitación.
 
 **Sala**:
 Espacio privado de encuentro de dos jugadores, al que se entra por enlace y con un nombre, para participar en **Carrera** o **Cooperativo**.
