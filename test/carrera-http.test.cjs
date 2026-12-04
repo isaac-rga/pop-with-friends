@@ -252,23 +252,32 @@ test("a delayed pose cannot replay an old Habitación or revive a previous life"
   assert.deepEqual((await watch()).pose, pose);
 
   advance(80);
-  await publish(sequence(6, 2180, 1, null)); // Vida 1 terminada.
+  const death = sequence(6, 2180, 1, null);
+  await publish(death);
   await publish(sequence(7, 2180, 1, pose));
   assert.equal((await watch()).pose, null);
-  advance(80);
+  advance(1999);
+  await publish(death);
+  assert.deepEqual(await watch(), { ...death, ageMs: 1999 });
+  advance(1);
+  await publish(sequence(8, 4180, 1, pose));
+  assert.equal(await watch(), undefined);
   const restartedPose = { ...pose, x: 15, room: 1, frame: "kid-15", face: 1 };
-  await publish(sequence(8, 2260, 2, restartedPose));
-  await publish(sequence(9, 2260, 1, pose));
+  await publish(sequence(9, 4180, 2, restartedPose));
+  await publish(sequence(10, 4180, 1, pose));
   assert.deepEqual((await watch()).pose, restartedPose);
   const cropped = { ...restartedPose, frame: "kid-78", crop: [0, 7, 24, 40] };
-  await publish(sequence(10, 2260, 2, cropped));
+  await publish(sequence(11, 4180, 2, cropped));
   assert.deepEqual((await watch()).pose, cropped);
   advance(-1);
   assert.equal(await watch(), undefined, "a backward authority clock must not make a sample younger");
   advance(1);
-  assert.equal((await guest("finish", 0, { markMs: 2500 })).status, 200);
-  assert.equal((await publish(sequence(11, 2260, 2, pose))).status, 410);
+  assert.equal((await guest("finish", 0, { markMs: 4180 })).status, 200);
+  assert.equal((await publish(sequence(12, 4180, 2, pose))).status, 410);
   assert.equal(await watch(), undefined);
+  const departed = await guest("unavailable");
+  assert.deepEqual(departed.body.result.members[1], { role: "guest", name: "Invitado", outcome: "finished", markTenths: 42 });
+  assert.deepEqual((await host("result")).body.result, departed.body.result);
 });
 
 test("exchanging Ghost samples cannot extend the session deadline", async (t) => {

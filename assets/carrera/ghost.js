@@ -21,12 +21,17 @@ export function createGhostExchange(frame, request, indicator, onIntermittent) {
 
   function render() {
     const fresh = !stopped && performance.now() < expiresAt;
-    const pose = fresh ? remoteSample?.pose : null;
-    const location = pose && localRoom > 0 && pose.room !== localRoom ? `${rival.name} · Habitación ${pose.room}` : "";
-    if (indicator.textContent !== location) {
-      indicator.textContent = location;
+    const pose = fresh ? remoteSample?.pose : undefined;
+    let status = "";
+    if (pose === null) {
+      status = `${rival.name} reintentando`;
+    } else if (pose && localRoom > 0 && pose.room !== localRoom) {
+      status = `${rival.name} · Habitación ${pose.room}`;
     }
-    indicator.hidden = !location;
+    if (indicator.textContent !== status) {
+      indicator.textContent = status;
+    }
+    indicator.hidden = !status;
     const visible = pose && pose.room === localRoom ? pose : null;
     if (displayedPose !== visible) {
       displayedPose = visible;
@@ -53,7 +58,7 @@ export function createGhostExchange(frame, request, indicator, onIntermittent) {
     if (stopped || !raceId) {
       return;
     }
-    localSample = { sequence: ++sequence, life, capturedAt: performance.now(), pose };
+    localSample = room === null ? undefined : { sequence: ++sequence, life, capturedAt: performance.now(), pose };
     if (room !== localRoom) {
       localRoom = room;
       render();

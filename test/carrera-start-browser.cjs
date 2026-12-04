@@ -6,7 +6,9 @@ const { performance } = require("node:perf_hooks");
 const { setTimeout: wait } = require("node:timers/promises");
 const { createPrototypeServer } = require("../prototype/server.cjs");
 const { dieAtFirstGuard, spawnAtLevelOneExit, climbLevelOneExit } = require("./support/prince-level-one.cjs");
-const { checkGhost, checkRoomsAndStaleGhost, spawnInRoom20 } = require("./support/carrera-ghost.cjs");
+const {
+  checkGhost, checkRoomsAndStaleGhost, readScene, recordPrinceAndGhost, settle, spawnInRoom20, waitForGhost
+} = require("./support/carrera-ghost.cjs");
 const useSitesWorker = process.argv.includes("--sites-worker");
 const useHosted = process.argv.includes("--hosted");
 const ghostOnly = process.argv.includes("--ghost");
@@ -306,25 +308,55 @@ async function checkRaceClock(host, guest) {
   }) + "\n");
 }
 
-async function checkRaceRetry(host, guest) {
+async function checkRaceRetry(runner, observer, runnerName, replayOldLife = false) {
   const status = (page) => page.locator("#race-status");
 
-  await Promise.all([waitReady(host), waitReady(guest)]);
-  await ready(host).click();
-  await ready(guest).click();
+  await Promise.all([settle(runner), settle(observer)]);
+  const startingScene = await readScene(runner);
+  await waitForGhost(observer, startingScene.kid);
+  const retryMessage = observer.getByText(`${runnerName} reintentando`, { exact: true });
+  const ghostRoute = "**/api/carrera/room/ghost";
+  let previousLife;
+  let death;
+  let replays = 0;
+  const newLife = Promise.withResolvers();
+  if (replayOldLife) {
+    await runner.route(ghostRoute, async (route) => {
+      const body = route.request().postDataJSON();
+      const { sample } = body;
+      if (death && previousLife) {
+        if (sample?.pose && sample.life > death.life) {
+          newLife.resolve();
+        }
+        // Replay real samples over the normal HTTP connection, including during respawn.
+        await route.continue({ postData: { ...body, sample: ++replays % 2 ? previousLife : death } });
+        return;
+      }
+      if (sample?.pose?.room === startingScene.room) {
+        previousLife = sample;
+      } else if (sample?.pose === null) {
+        death = sample;
+      }
+      await route.continue();
+    });
+    await runner.waitForRequest((request) => request.url().endsWith("/room/ghost") &&
+      request.postDataJSON().sample?.pose?.room === startingScene.room);
+  }
   const exitRequests = [];
-  const frames = await Promise.all([host, guest].map(async (page) => {
+  const frames = await Promise.all([runner, observer].map(async (page) => {
     await page.getByText("Nivel 1 en marcha", { exact: true }).waitFor();
     exitRequests.push(watchForRaceExitRequests(page));
     await status(page).evaluate((element) => {
       window.raceStatuses = [];
-      new MutationObserver(() => {
+      window.retryObserver?.disconnect();
+      window.retryObserver = new MutationObserver(() => {
         window.raceStatuses.push({
           text: element.textContent,
           at: performance.timeOrigin + performance.now(),
           clock: document.getElementById("race-clock").textContent
         });
-      }).observe(element, { childList: true });
+      });
+      window.retryObserver.observe(element, { childList: true });
     });
     const iframe = await page.locator("[data-carrera-level]").elementHandle();
     const frame = await iframe.contentFrame();
@@ -343,55 +375,83 @@ async function checkRaceRetry(host, guest) {
     });
     return frame;
   }));
-  const [hostGame, guestGame] = frames;
-  await guestGame.locator("canvas").click();
-  await dieAtFirstGuard(host, hostGame);
-  assert.deepEqual(await hostGame.evaluate(() => ({
+  const [runnerFrame, observerFrame] = frames;
+  await observerFrame.locator("canvas").click();
+  await dieAtFirstGuard(runner, runnerFrame);
+  assert.deepEqual(await runnerFrame.evaluate(() => ({
     room: window.originalKid.room, alive: window.originalKid.alive, health: window.originalKid.health
   })), { room: 3, alive: false, health: 0 });
-  await host.getByText("Reintento en 3…", { exact: true }).waitFor({ timeout: 6000 });
-  const guestBefore = await readClock(guest);
-  const guestX = await guestGame.evaluate(() => window.originalKid.charX);
-  await guest.keyboard.down("ArrowRight");
-  let rivalMoveAt;
+  await runner.getByText("Reintento en 3…", { exact: true }).waitFor({ timeout: 6000 });
+  await retryMessage.waitFor({ timeout: 1500 });
+  await waitForGhost(observer, null);
+  if (replayOldLife) {
+    await recordPrinceAndGhost(observer);
+  }
+  assert.equal((await readScene(observer)).room, startingScene.room);
+  const observerBefore = await readClock(observer);
+  const observerX = await observerFrame.evaluate(() => window.originalKid.charX);
+  await observer.keyboard.down("ArrowRight");
+  let observerMovedAt;
   try {
-    const movement = await guestGame.waitForFunction((x) => {
+    const movement = await observerFrame.waitForFunction((x) => {
       if (window.originalKid.charX >= x + 10) {
         const clock = window.parent.performance;
         return clock.timeOrigin + clock.now();
       }
       return false;
-    }, guestX, { timeout: 2500 });
-    rivalMoveAt = await movement.jsonValue();
+    }, observerX, { timeout: 2500 });
+    observerMovedAt = await movement.jsonValue();
   } finally {
-    await guest.keyboard.up("ArrowRight");
+    await observer.keyboard.up("ArrowRight");
   }
 
-  await hostGame.waitForFunction(() => {
+  if (replayOldLife) {
+    await observer.getByText("Señal intermitente", { exact: true }).waitFor({ timeout: 3500 });
+    await retryMessage.waitFor({ state: "hidden" });
+    assert(await runner.getByText("Reintento en 1…", { exact: true }).isVisible());
+    await waitForGhost(observer, null);
+  } else {
+    await runner.getByText("Reintento en 1…", { exact: true }).waitFor();
+    assert(await retryMessage.isVisible());
+    await waitForGhost(observer, null);
+  }
+  await runnerFrame.waitForFunction(() => {
     const state = Phaser.GAMES[0].state.getCurrentState();
     return state.kid && state.kid !== window.originalKid && state.kid.alive;
   });
-  await host.getByText("Nivel 1 en marcha", { exact: true }).waitFor();
-  const transitions = await host.evaluate(() => window.raceStatuses);
+  await runner.getByText("Nivel 1 en marcha", { exact: true }).waitFor();
+  if (replayOldLife) {
+    await Promise.race([newLife.promise, wait(3000).then(() => assert.fail("No new-life pose was sent after respawn"))]);
+    assert(replays > 3);
+    await waitForGhost(observer, null);
+    assert(await observerFrame.evaluate(() => window.ghostTraces.ghost.every(({ pose }) => pose === null)));
+    assert(!(await retryMessage.isVisible()));
+    assert(await observer.getByText("Señal intermitente", { exact: true }).isVisible());
+    await runner.unroute(ghostRoute);
+  }
+  await settle(runner);
+  await waitForGhost(observer, (await readScene(runner)).kid);
+  await retryMessage.waitFor({ state: "hidden" });
+  const transitions = await runner.evaluate(() => window.raceStatuses);
   assert.deepEqual(transitions.map(({ text }) => text), [
     "Reintento en 3…", "Reintento en 2…", "Reintento en 1…", "Reiniciando el nivel 1…", "Nivel 1 en marcha"
   ]);
-  const deathToCountdownMs = transitions[0].at - await hostGame.evaluate(() => window.lethalAt);
+  const deathToCountdownMs = transitions[0].at - await runnerFrame.evaluate(() => window.lethalAt);
   assert(deathToCountdownMs >= 0 && deathToCountdownMs <= 500, `countdown began ${deathToCountdownMs} ms after lethal damage`);
   const retryMs = transitions[3].at - transitions[0].at;
   assert(retryMs >= 2950 && retryMs <= 3500, `retry took ${retryMs} ms`);
-  assert(rivalMoveAt >= transitions[0].at && rivalMoveAt < transitions[3].at,
+  assert(observerMovedAt >= transitions[0].at && observerMovedAt < transitions[3].at,
     "the rival must be able to move during the local countdown");
-  const after = await Promise.all([host, guest].map(readClock));
+  const after = await Promise.all([runner, observer].map(readClock));
   const clockAdvancesMs = [
     clockMilliseconds(transitions[3].clock) - clockMilliseconds(transitions[0].clock),
-    after[1] - guestBefore
+    after[1] - observerBefore
   ];
   assert(clockAdvancesMs[0] >= 2800 && clockAdvancesMs[1] >= 2000);
   assert(Math.abs(after[0] - after[1]) <= 300, "both clocks must still refer to the common departure");
 
-  assert.deepEqual(await guest.evaluate(() => window.raceStatuses), []);
-  assert.deepEqual(await Promise.all([host, guest].map((page) => page.evaluate(() => window.raceStarts))), [1, 1]);
+  assert.deepEqual(await observer.evaluate(() => window.raceStatuses), []);
+  assert.deepEqual(await Promise.all([runner, observer].map((page) => page.evaluate(() => window.raceStarts))), [1, 1]);
   for (const [index, frame] of frames.entries()) {
     const world = await frame.evaluate(() => {
       const { kid, level, pressButtonToNext } = Phaser.GAMES[0].state.getCurrentState();
@@ -403,8 +463,8 @@ async function checkRaceRetry(host, guest) {
     });
   }
   assert.deepEqual(exitRequests.flat(), []);
-  process.stdout.write(JSON.stringify({ check: "local-retry", contexts: 2, deathToCountdownMs, retryMs,
-    clockAdvancesMs, rivalMoved: true, starts: [1, 1] }) + "\n");
+  process.stdout.write(JSON.stringify({ check: "rival-retry", contexts: 2, runner: runnerName, deathToCountdownMs, retryMs,
+    clockAdvancesMs, observerMoved: true, respawnObserved: true, replays, starts: [1, 1] }) + "\n");
 }
 
 async function startRace(host, guest) {
@@ -415,11 +475,13 @@ async function startRace(host, guest) {
 }
 
 async function checkRaceSignal(host, guest) {
-  await startRace(host, guest);
   const heartbeat = "**/api/carrera/room";
+  const ghostRoute = "**/api/carrera/room/ghost";
   const signal = (page) => page.getByText("Señal intermitente", { exact: true });
   const disconnected = (page) => page.getByText("Rival desconectado", { exact: true });
   const initialClocks = await Promise.all([host, guest].map(readClock));
+  const oldPose = (await readScene(guest)).kid;
+  await waitForGhost(host, oldPose);
   const world = guest.locator("[data-carrera-level]");
   await world.evaluate((iframe) => {
     const child = iframe.contentWindow;
@@ -435,6 +497,7 @@ async function checkRaceSignal(host, guest) {
 
   let acceptedWithoutReply = false;
   let lostRequests = 0;
+  await guest.route(ghostRoute, (route) => route.abort());
   await guest.route(heartbeat, async (route) => {
     if (!acceptedWithoutReply) {
       acceptedWithoutReply = (await route.fetch()).ok();
@@ -445,23 +508,29 @@ async function checkRaceSignal(host, guest) {
   });
   try {
     await Promise.all([host, guest].map((page) => signal(page).waitFor({ timeout: 4500 })));
+    await waitForGhost(host, null);
     assert(acceptedWithoutReply && lostRequests > 1);
     assert(!(await disconnected(host).isVisible()));
     assert(!(await host.getByText("El rival no terminó.", { exact: true }).isVisible()));
     await guest.bringToFront();
     await guest.frameLocator("[data-carrera-level]").locator("canvas").click();
+    const position = await world.evaluate((iframe) => iframe.contentWindow.kidBeforeSilence.charX);
     await guest.keyboard.down("ArrowRight");
     try {
-      await guest.waitForFunction(() => {
+      await guest.waitForFunction((previousX) => {
         const iframe = document.querySelector("[data-carrera-level]");
-        return iframe.contentWindow.kidBeforeSilence.charX >= window.raceTicks[0].initial.x + 10;
-      });
+        return iframe.contentWindow.kidBeforeSilence.charX >= previousX + 10;
+      }, position);
     } finally {
       await guest.keyboard.up("ArrowRight");
     }
   } finally {
     await guest.unrouteAll({ behavior: "wait" });
   }
+  await settle(guest);
+  const currentPose = (await readScene(guest)).kid;
+  assert.notDeepEqual(currentPose, oldPose);
+  await waitForGhost(host, currentPose);
   for (const [index, page] of [host, guest].entries()) {
     await signal(page).waitFor({ state: "hidden" });
     assert(await readClock(page) >= initialClocks[index] + 1500);
@@ -495,7 +564,8 @@ async function checkRaceSignal(host, guest) {
   await signal(guest).waitFor({ state: "hidden" });
   assert(await clock(guest).isVisible());
   process.stdout.write(JSON.stringify({ check: "race-signal", route: new URL(host.url()).pathname, contexts: 2,
-    isolatedFailure: true, lostAcceptedReply: true, lostRequests, totalResponseSilence: true, sameLevelAndClock: true }) + "\n");
+    isolatedFailure: true, lostAcceptedReply: true, lostRequests, totalResponseSilence: true,
+    sameLevelAndClock: true, recoveredCurrentGhost: true }) + "\n");
 }
 
 async function checkSilentDeparture(host, guest, invitation, closeTab) {
@@ -548,7 +618,15 @@ async function checkSilentDeparture(host, guest, invitation, closeTab) {
 }
 
 async function checkRaceFinish(host, guest) {
-  await startRace(host, guest);
+  for (const page of [host, guest]) {
+    await spawnAtLevelOneExit(page);
+    await page.frameLocator("[data-carrera-level]").locator("canvas").click();
+    await page.keyboard.press("Shift+a");
+    await page.frame({ url: /\/jugar\.html/ }).waitForFunction(() =>
+      Phaser.GAMES[0].state.getCurrentState().kid?.room === 9);
+  }
+  await settle(host);
+  await waitForGhost(guest, (await readScene(host)).kid);
   const iframe = await host.locator("[data-carrera-level]").elementHandle();
   const frame = await iframe.contentFrame();
   const requests = watchForRaceExitRequests(host);
@@ -567,6 +645,7 @@ async function checkRaceFinish(host, guest) {
   await host.getByText("Esperando al rival", { exact: true }).waitFor({ timeout: 2500 });
   const mark = await host.getByText(/^Marca \d{2,}:\d{2},\d$/).textContent();
   await guest.getByText("Señal intermitente", { exact: true }).waitFor();
+  await waitForGhost(guest, null);
   const rivalMark = guest.getByText(/^Marca del rival \d{2,}:\d{2},\d$/);
   assert(!(await rivalMark.isVisible()));
   const receipt = host.waitForResponse((response) =>
@@ -578,6 +657,26 @@ async function checkRaceFinish(host, guest) {
   assert.equal(members[0].markMs, reports[0].markMs);
   await rivalMark.waitFor();
   assert.equal(await rivalMark.textContent(), mark.replace("Marca", "Marca del rival"));
+  await waitForGhost(guest, null);
+  const heartbeat = "**/api/carrera/room";
+  await guest.route(heartbeat, (route) => route.abort());
+  try {
+    await wait(2300);
+    assert(await rivalMark.isVisible());
+    assert(!(await guest.getByText("Señal intermitente", { exact: true }).isVisible()),
+      "Heartbeat silence should not obscure a confirmed rival Marca");
+    await waitForGhost(guest, null);
+  } finally {
+    await guest.unroute(heartbeat);
+  }
+  const guestFrame = await (await guest.locator("[data-carrera-level]").elementHandle()).contentFrame();
+  await guestFrame.locator("canvas").click();
+  await guest.keyboard.down("ArrowUp");
+  try {
+    await guestFrame.waitForFunction(() => /jump/.test(Phaser.GAMES[0].state.getCurrentState().kid.action));
+  } finally {
+    await guest.keyboard.up("ArrowUp");
+  }
   const shownMs = clockMilliseconds(mark.slice("Marca ".length));
   assert(reports[0].markMs >= shownMs - 50 && reports[0].markMs < shownMs + 50);
   await host.keyboard.press("Shift+l");
@@ -596,7 +695,6 @@ async function checkRaceFinish(host, guest) {
   process.stdout.write(JSON.stringify({ check: "level-one-finish", route: new URL(host.url()).pathname, mark,
     reportedMs: reports[0].markMs, retry: true, rivalRunning: true, campaignTransitionBlocked: true }) + "\n");
 
-  const guestFrame = await (await guest.locator("[data-carrera-level]").elementHandle()).contentFrame();
   const panels = [host, guest].map((page) => page.getByRole("region", { name: "Resultado de Carrera" }));
   assert.deepEqual(await Promise.all(panels.map((panel) => panel.count())), [0, 0]);
   const guestReceipt = guest.waitForResponse((response) =>
@@ -626,6 +724,39 @@ async function checkRaceFinish(host, guest) {
 
 async function finishThenLeave(host, guest) {
   await startRace(host, guest);
+  await settle(guest);
+  await waitForGhost(host, (await readScene(guest)).kid);
+  await host.evaluate(() => {
+    const fetch = window.fetch.bind(window);
+    window.fetch = async (resource, options) => {
+      const requestedAt = performance.now();
+      const response = await fetch(resource, options);
+      if (!response.ok || !new URL(resource, location.href).pathname.endsWith("/room/ghost")) {
+        return response;
+      }
+      const { sample, ...clock } = await response.clone().json();
+      if (!window.exitPoseDelivery) {
+        if (sample) {
+          window.lastDeliveredExitSequence = sample.sequence;
+        }
+        return response;
+      }
+      if (window.exitPoseDelivery === "hide" || !sample?.pose || sample.sequence <= window.lastDeliveredExitSequence) {
+        return Response.json(clock);
+      }
+      // Hold an authentic reply with a new pose after hiding the intervening updates.
+      const buffered = new Response(await response.text(), { status: response.status });
+      await new Promise((release) => {
+        window.deliverExitPose = () => {
+          release();
+          return sample.ageMs + performance.now() - requestedAt;
+        };
+      });
+      return buffered;
+    };
+  });
+  await host.waitForFunction(() => window.lastDeliveredExitSequence > 0);
+  await host.evaluate(() => { window.exitPoseDelivery = "hide"; });
   const iframe = await guest.locator("[data-carrera-level]").elementHandle();
   const frame = await iframe.contentFrame();
   const releaseReport = Promise.withResolvers();
@@ -639,6 +770,8 @@ async function finishThenLeave(host, guest) {
       guest.waitForRequest(finishRoute), climbLevelOneExit(guest, frame)
     ]);
     await guest.getByText("Esperando al rival", { exact: true }).waitFor();
+    await host.evaluate(() => { window.exitPoseDelivery = "hold"; });
+    await host.waitForFunction(() => typeof window.deliverExitPose === "function", null, { timeout: 1000 });
     const { markMs } = request.postDataJSON();
     const [response] = await Promise.all([
       host.waitForResponse(async (response) => {
@@ -652,10 +785,26 @@ async function finishThenLeave(host, guest) {
     ]);
     const { members } = await response.json();
     assert.equal(members[1].markMs, markMs);
-    await host.getByText(/^Marca del rival \d{2,}:\d{2},\d$/).waitFor();
+    const rivalMark = host.getByText(/^Marca del rival \d{2,}:\d{2},\d$/);
+    await rivalMark.waitFor();
+    await waitForGhost(host, null);
+    const latePose = await host.locator("[data-carrera-level]").evaluate(async (iframe) => {
+      const ageMs = window.deliverExitPose();
+      const game = iframe.contentWindow.Phaser.GAMES[0];
+      const drawn = [];
+      for (let i = 0; i < 3; i++) {
+        await new Promise(requestAnimationFrame);
+        drawn.push(game.world.children.some((sprite) => sprite.name === "Carrera Ghost" && sprite.visible));
+      }
+      return { ageMs, drawn };
+    });
+    assert(latePose.ageMs < 2000, `Held pose aged ${Math.round(latePose.ageMs)} ms before delivery`);
+    assert.deepEqual(latePose.drawn, [false, false, false]);
+    assert(await rivalMark.isVisible());
     assert(!(await host.getByText("Rival desconectado", { exact: true }).isVisible()));
     assert(await clock(host).isVisible());
-    process.stdout.write(JSON.stringify({ check: "finish-then-leave", pendingMarkPreserved: true }) + "\n");
+    process.stdout.write(JSON.stringify({ check: "finish-then-leave", pendingMarkPreserved: true,
+      lateGhostReplyIgnored: true, latePoseAgeMs: Math.round(latePose.ageMs) }) + "\n");
   } finally {
     releaseReport.resolve();
     await guest.unroute(finishRoute);
@@ -764,10 +913,23 @@ async function checkSoloFinish(browser, base) {
     await page.waitForTimeout(200);
     await page.keyboard.press("Enter");
     await page.waitForFunction(() => Phaser.GAMES[0]?.state.getCurrentState()?.level?.number === 1);
+    await settle(page);
+    const initialX = await page.evaluate(() => Phaser.GAMES[0].state.getCurrentState().kid.charX);
+    await page.keyboard.down("ArrowRight");
+    try {
+      await page.waitForFunction((x) => Phaser.GAMES[0].state.getCurrentState().kid.charX >= x + 10, initialX);
+    } finally {
+      await page.keyboard.up("ArrowRight");
+    }
+    await page.keyboard.press("Shift+a");
+    await page.waitForFunction((x) => {
+      const { kid, level } = Phaser.GAMES[0].state.getCurrentState();
+      return level?.number === 1 && kid?.charX === x && kid.action === "stand";
+    }, initialX);
     assert.deepEqual(await climbLevelOneExit(page, page.mainFrame()), [{ number: 1, action: "climbstairs" }]);
     await page.keyboard.press("Enter");
     await page.waitForFunction(() => PrinceJS.currentLevel === 2);
-    process.stdout.write(JSON.stringify({ check: "solo-level-one-exit", advancedTo: 2 }) + "\n");
+    process.stdout.write(JSON.stringify({ check: "solo-level-one-exit", controls: true, restarted: true, advancedTo: 2 }) + "\n");
   } finally {
     await page.close();
   }
@@ -984,11 +1146,21 @@ async function run() {
         await pair(browser, base, async (host, guest) => {
           await startRace(host, guest);
           await checkGhost(host, guest);
+          await checkGhost(guest, host);
         });
         await pair(browser, base, async (host, guest) => {
           await startRace(host, guest);
           await checkRoomsAndStaleGhost(host, guest, guestName, hostName);
         }, { configureHost: (page) => spawnInRoom20(page, 18), configureGuest: (page) => spawnInRoom20(page, 17) });
+        await pair(browser, base, async (host, guest) => {
+          await startRace(host, guest);
+          await checkRaceRetry(guest, host, guestName, true);
+          await checkRaceRetry(host, guest, hostName);
+          if (!ghostOnly) {
+            await checkRaceSignal(host, guest);
+            await checkRaceFinish(host, guest);
+          }
+        });
         if (ghostOnly) {
           continue;
         }
@@ -996,10 +1168,8 @@ async function run() {
           await pair(browser, base, (host, guest) => checkRaceLimitWithoutReplies(host, guest, runtime.ageRaceStart),
             { configureHost: (page) => page.clock.install() });
         }
-        await pair(browser, base, checkRaceSignal);
         await pair(browser, base, (host, guest, invitation) => checkSilentDeparture(host, guest, invitation, Boolean(basePath)));
-        await pair(browser, base, checkRaceFinish, { configureHost: spawnAtLevelOneExit, configureGuest: spawnAtLevelOneExit });
-        await pair(browser, base, finishThenLeave, { configureGuest: spawnAtLevelOneExit });
+        await pair(browser, base, finishThenLeave, { configureHost: spawnAtLevelOneExit, configureGuest: spawnAtLevelOneExit });
         await checkSoloFinish(browser, base);
         await pair(browser, base, async (host, guest) => {
           await checkRaceClock(host, guest);
@@ -1007,7 +1177,6 @@ async function run() {
             await checkExpiredRace(host, guest, runtime.ageRaceStart);
           }
         });
-        await pair(browser, base, checkRaceRetry);
         for (let trial = 1; trial <= trials; trial++) {
           let release;
           let seen;

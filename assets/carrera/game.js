@@ -103,6 +103,9 @@ export function registerRaceGame(game, frame) {
       return;
     }
     PrinceJS.Game.prototype.updateWorld.call(this);
+    if (finished) {
+      return;
+    }
     if (firstTick) {
       firstTick = false;
       emit("carrera:playing");
@@ -117,7 +120,7 @@ export function registerRaceGame(game, frame) {
     const { kid } = this;
     const room = this.level.rooms[kid.room];
     const crop = kid.cropRect;
-    const pose = kid.alive && room && !finished ? {
+    const pose = kid.alive && room ? {
       room: kid.room,
       x: kid.x - room.x * PrinceJS.ROOM_WIDTH,
       y: kid.y - room.y * PrinceJS.ROOM_HEIGHT,
@@ -125,7 +128,8 @@ export function registerRaceGame(game, frame) {
       frame: kid.frameName,
       ...(crop ? { crop: [crop.x, crop.y, crop.width, crop.height] } : {})
     } : null;
-    emit("carrera:pose", { room: kid.room, life, pose });
+    // A null pose marks a death. An unavailable room clears the queued observation instead.
+    emit("carrera:pose", { room: kid.alive && !room ? null : kid.room, life, pose });
     drawGhost();
   };
 

@@ -316,4 +316,4 @@ async function checkRoomsAndStaleGhost(host, guest, guestName, hostName) {
     staleAfterMs, duplicates, heartbeatStillActive: true }));
 }
 
-module.exports = { checkGhost, checkRoomsAndStaleGhost, spawnInRoom20 };
+module.exports = { checkGhost, checkRoomsAndStaleGhost, readScene, recordPrinceAndGhost, settle, spawnInRoom20, waitForGhost };

@@ -139,10 +139,10 @@ function paintRaceSignal() {
 function watchRaceSignal(room) {
   window.clearTimeout(signalTimer);
   const rival = room.members.find((member) => member.role !== role);
-  const running = room.result?.outcome === "pending";
-  sessionIntermittent = running && Boolean(rival.intermittent);
+  const rivalRacing = room.result?.members.some((member) => member.role !== role && member.outcome === "racing");
+  sessionIntermittent = rivalRacing && Boolean(rival.intermittent);
   paintRaceSignal();
-  if (running) {
+  if (rivalRacing) {
     // Check session silence independently from visual samples and pending HTTP replies.
     signalTimer = window.setTimeout(() => {
       sessionIntermittent = true;

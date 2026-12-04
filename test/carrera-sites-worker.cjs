@@ -125,6 +125,20 @@ test("two Workers share seat claims, starts, finish marks and expiration in D1",
     assert(ageMs >= 0 && ageMs < 2000);
   }
 
+  const death = { ...observation, sequence: 5, pose: null };
+  await exchange(a, guest, death);
+  await exchange(b, guest, { ...death, sequence: 6, pose });
+  const deadRival = await (await exchange(b, activeHost, null)).json();
+  assert.equal(deadRival.sample.pose, null);
+  assert.equal(deadRival.sample.sequence, death.sequence);
+
+  const respawn = { ...observation, sequence: 7, life: 3, pose: { ...pose, room: 1, x: 15, frame: "kid-15" } };
+  await exchange(b, guest, respawn);
+  await exchange(a, guest, death);
+  const { sample: { ageMs, ...liveRival } } = await (await exchange(a, activeHost, null)).json();
+  assert.deepEqual(liveRival, respawn);
+  assert(ageMs >= 0 && ageMs < 2000);
+
   await wait(2200);
   const intermittent = await snapshot(b, activeHost);
   assert.equal(intermittent.members[1].intermittent, true);
