@@ -84,12 +84,21 @@ const worker = [
     'import { advancesGhostSample, validGhostSample } from "../assets/carrera/ghost-sample.mjs";',
     'import { GHOST_FRAMES, GHOST_ROOMS } from "./level-one-art.mjs";'
   ]),
-  await source("sites/d1-rooms.mjs", ['import { Rooms, RoomError, randomToken } from "../shared/rooms.mjs";']),
+  await source("sites/direct-state.mjs", [
+    'import { RACE_LIMIT_MS } from "../assets/carrera/race-time.mjs";',
+    'import { RoomError, randomToken } from "../shared/rooms.mjs";'
+  ]),
+  await source("sites/rtc-authority.mjs", ['import { RoomError } from "../shared/rooms.mjs";']),
+  await source("sites/d1-rooms.mjs", [
+    'import { Rooms, RoomError, randomToken } from "../shared/rooms.mjs";',
+    'import { reconcileDirect, transitionDirect } from "./direct-state.mjs";'
+  ]),
   `const roomsBinding = ${JSON.stringify(manifest.d1)};`,
   `const assets = ${JSON.stringify(assets)};`,
   await source("sites/worker.mjs", [
     'import { RoomError } from "../shared/rooms.mjs";',
     'import { D1Rooms } from "./d1-rooms.mjs";',
+    'import { RtcAuthority } from "./rtc-authority.mjs";',
     'import { assets, roomsBinding } from "./build-inputs.mjs";'
   ])
 ].join("\n");

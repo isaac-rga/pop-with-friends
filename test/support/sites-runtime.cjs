@@ -9,7 +9,8 @@ const sitesChromiumArgs = [
   "--ignore-certificate-errors" // This browser only visits the local Miniflare Worker.
 ];
 
-async function openRuntime({ dual = false, https = false, beforeTrialMigration } = {}) {
+async function openRuntime({ dual = false, https = false, beforeTrialMigration,
+  bindings, outboundService, extraWorkers = [] } = {}) {
   const root = path.resolve(__dirname, "../..");
   const output = path.join(root, "dist");
   const manifest = JSON.parse(await readFile(path.join(output, ".openai/hosting.json"), "utf8"));
@@ -18,13 +19,15 @@ async function openRuntime({ dual = false, https = false, beforeTrialMigration }
     modules: true,
     scriptPath: path.join(output, "server/index.js"),
     compatibilityDate: "2026-07-01",
-    d1Databases: { [binding]: "carrera-tests" }
+    d1Databases: { [binding]: "carrera-tests" },
+    bindings,
+    outboundService
   };
   const mf = new Miniflare({
     host: "127.0.0.1",
     https,
     log: new Log(LogLevel.NONE),
-    workers: [{ ...options, name: "first" }, ...(dual ? [{ ...options, name: "second" }] : [])]
+    workers: [{ ...options, name: "first" }, ...(dual ? [{ ...options, name: "second" }] : []), ...extraWorkers]
   });
   try {
     const db = await mf.getD1Database(binding, "first");

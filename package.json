@@ -21,7 +21,7 @@
     "prettier": "prettier \"**/*.{js,json,md,html}\" --write --log-level error",
     "test:race:browser": "node test/carrera-start-browser.cjs",
     "build:sites": "node scripts/build-sites.mjs",
-    "test:sites:worker": "node --test test/carrera-sites-worker.cjs",
+    "test:sites:worker": "node --test test/carrera-sites-worker.cjs test/carrera-rtc-authority.cjs",
     "test:sites:browser": "node test/carrera-browser.cjs --sites-worker && node test/carrera-start-browser.cjs --sites-worker",
     "test:sites:hosted": "node test/carrera-start-browser.cjs --hosted"
   },

@@ -1,5 +1,6 @@
 import { RoomError } from "../shared/rooms.mjs";
 import { D1Rooms } from "./d1-rooms.mjs";
+import { RtcAuthority } from "./rtc-authority.mjs";
 // The build supplies this generated module and inlines its bytes into the Worker.
 import { assets, roomsBinding } from "./build-inputs.mjs";
 
@@ -51,7 +52,7 @@ async function readBody(request, fields) {
   return body;
 }
 
-async function api(request, url, env) {
+async function api(request, url, env, context) {
   const origin = request.headers.get("origin");
   const site = request.headers.get("sec-fetch-site");
   if (((request.method === "POST" || origin !== null) && origin !== url.origin) || site === "cross-site") {
@@ -61,13 +62,27 @@ async function api(request, url, env) {
   if (!db) {
     throw new RoomError(503, "unavailable", "La sala no está disponible en este momento.");
   }
-  const rooms = new D1Rooms(db);
+  const authority = new RtcAuthority(env, context);
+  const rooms = new D1Rooms(db, authority);
   const method = request.method;
   const route = url.pathname.slice("/api/carrera/".length);
   const token = request.headers.get("authorization")?.match(/^Bearer ([A-Za-z0-9_-]{43})$/)?.[1];
   const secure = url.protocol === "https:";
   if (route.startsWith("trial/") && !secure) {
     throw new RoomError(403, "https_required", "Abre la sala de prueba por HTTPS.");
+  }
+
+  const direct = /^room\/direct\/(consent|status|permission|connected)$/.exec(route)?.[1];
+  if (method === "POST" && direct && authority.enabled) {
+    if (!secure) throw new RoomError(403, "https_required", "Abre la sala de prueba por HTTPS.");
+    if (!token) throw new RoomError(401, "not_a_member", "No tienes un asiento en esta sala.");
+    if (url.search || url.href.endsWith("?")) throw new RoomError(400, "invalid_request", "Solicitud no válida.");
+    const input = await readBody(request, direct === "consent" ? ["raceId", "enabled"] : ["raceId"]);
+    if (typeof input.raceId !== "string" || !/^[A-Za-z0-9_-]{22}$/.test(input.raceId) ||
+        (direct === "consent" && typeof input.enabled !== "boolean")) {
+      throw new RoomError(400, "invalid_request", "Solicitud no válida.");
+    }
+    return json(await authority.directRequest(rooms, token, direct, input));
   }
 
   if (method === "POST" && route === "rooms") {
@@ -138,11 +153,11 @@ function serveAsset(request, url) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, context) {
     try {
       const url = new URL(request.url);
       if (url.pathname.startsWith("/api/carrera/")) {
-        return await api(request, url, env);
+        return await api(request, url, env, context);
       }
       return serveAsset(request, url);
     } catch (error) {
