@@ -1299,11 +1299,9 @@ async function run() {
       }
       const base = runtime ? runtime.base : `http://127.0.0.1:${server.address().port}${basePath}/`;
       try {
-        if (runtime && (!ghostOnly || trialAdmissionOnly)) {
-          await checkTrialAdmission(browser, runtime);
-        }
         if (trialAdmissionOnly) {
           assert(runtime, "Trial admission needs the local Sites Worker");
+          await checkTrialAdmission(browser, runtime);
           return;
         }
         if (!ghostOnly) {
@@ -1407,6 +1405,9 @@ async function run() {
           route: basePath || "/", failedMapBlocked: true, bothRolesReload: true,
           bothRolesHeartbeatExpiryAndRecovery: true, rivalDisconnectedAndSoloContinues: true
         }) + "\n");
+        if (runtime) {
+          await checkTrialAdmission(browser, runtime);
+        }
       } finally {
         if (runtime) {
           await runtime.close();
