@@ -247,18 +247,100 @@ async function captureGhostSweep(page) {
     document.addEventListener("carrera:ghost-sampler", (event) => {
       const sample = event.detail;
       Object.defineProperty(event, "detail", { value(canTraverse) {
-        if (!window.ghostSweep) {
-          // An empty row in room 20. Shadow-151 is eight pixels wider than kid-151.
-          const from = { room: 20, x: 289, y: 55, face: -1, frame: "kid-151" };
-          window.ghostSweep = {
-            inside: canTraverse({ ...from, x: 270 }, { ...from, x: 273 }),
-            crossesEdge: canTraverse(from, { ...from, x: 292 })
-          };
-        }
+        window.ghostCanTraverse ??= canTraverse;
         return sample(canTraverse);
       } });
     }, { capture: true, once: true });
   });
+}
+
+async function checkGhostWallSweep(observer, runner) {
+  await Promise.all([settle(observer), settle(runner)]);
+  await observer.waitForFunction(() => Boolean(window.ghostCanTraverse));
+  await frame(runner).evaluate(() => {
+    const game = Phaser.GAMES[0];
+    window.princeTicks = [];
+    window.frameElement.addEventListener("carrera:pose", ({ detail: { pose } }) => {
+      window.princeTicks.push({ action: game.state.getCurrentState().kid.action, pose });
+    });
+  });
+  await focusCanvas(runner);
+  await pressUntil(runner, ["ArrowRight"], () => Phaser.GAMES[0].state.getCurrentState().kid.charBlockX >= 8);
+  const ticks = await frame(runner).evaluate(() => {
+    const first = window.princeTicks.findIndex(({ action }) => action === "running");
+    return first < 0 ? [] : window.princeTicks.slice(first, first + 12);
+  });
+  assert.equal(ticks.length, 12);
+  assert(ticks.every(({ action, pose }) => action === "running" && pose?.room === 20 && pose.y === 119));
+  const poses = ticks.map(({ pose }) => pose);
+  assert(poses.slice(1).every(({ x }, index) => x > poses[index].x));
+
+  const result = await frame(observer).evaluate(async (poses) => {
+    const { createGhostTimeline } = await import(new URL("assets/carrera/ghost-timeline.mjs", document.baseURI));
+    const canTraverse = window.parent.ghostCanTraverse;
+    const delays = [22, 29, 16, 23];
+    function replay(poses) {
+      const timeline = createGhostTimeline("sweep");
+      let index = 0;
+      const drawn = [];
+      for (let now = 160; now <= 160 + (poses.length - 1) * 80; now += 16) {
+        while (index < poses.length) {
+          const observedMs = index * 80;
+          const receivedAt = observedMs + delays[index % delays.length];
+          if (receivedAt > now) {
+            break;
+          }
+          const sample = { sequence: index + 1, life: 1, observedMs, pose: poses[index] };
+          if (!timeline.accept("sweep", sample, receivedAt, observedMs + 1500)) {
+            throw new Error(`Replay rejected observation ${sample.sequence}`);
+          }
+          index++;
+        }
+        drawn.push(timeline.poseAt(now, now, poses[0].room, canTraverse));
+      }
+      return drawn;
+    }
+
+    function fallsBack(from, to) {
+      return replay([from, to])[1].x === to.x;
+    }
+
+    const game = Phaser.GAMES[0];
+    const { level } = game.state.getCurrentState();
+    const ghost = game.world.children.find((sprite) => sprite.name === "Carrera Ghost");
+    const roomX = level.rooms[20].x * PrinceJS.ROOM_WIDTH;
+    const drawnX = replay(poses).map((pose) => {
+      window.frameElement.dispatchEvent(new CustomEvent("carrera:ghost", { detail: pose }));
+      if (!ghost.visible) {
+        throw new Error("Ghost must stay visible during the measured run");
+      }
+      return ghost.x - roomX;
+    });
+    const deltas = drawnX.slice(1).map((x, index) => Math.abs(x - drawnX[index]));
+    // An empty row in Habitación 20. Shadow-151 is eight pixels wider than kid-151.
+    const edge = { room: 20, x: 289, y: 55, face: -1, frame: "kid-151" };
+    const solid = { room: 20, x: 60, y: 140, face: -1, frame: "kid-15" };
+    const gate = { room: 5, x: 187, y: 49, face: -1, frame: "kid-15" };
+    const afterGate = { ...gate, x: 208 };
+    const observerGate = level.getTileAt(5, 0, 5);
+    return {
+      intervals: deltas.length,
+      stationary: deltas.filter((dx) => dx === 0).length,
+      maxStep: Number(Math.max(...deltas).toFixed(2)),
+      interiorInterpolates: !fallsBack({ ...edge, x: 270 }, { ...edge, x: 273 }),
+      edgeFallsBack: fallsBack(edge, { ...edge, x: 292 }),
+      solidFallsBack: fallsBack(solid, { ...solid, x: 76 }),
+      wallInteriorFallsBack: fallsBack({ ...solid, x: 48 }, { ...solid, x: 54 }),
+      gateClosed: observerGate.state === PrinceJS.Tile.Gate.STATE_CLOSED,
+      blockedGateFallsBack: fallsBack(gate, afterGate)
+    };
+  }, poses);
+  console.log(JSON.stringify({ check: "ghost-wall-sweep", room: 20, inputs: poses.map(({ x, frame }) => [x, frame]), ...result }));
+  assert.equal(result.stationary, 0, "Ghost must keep moving along the clear row above the wall");
+  assert(result.maxStep <= 3.5, "Ghost must draw positions between running observations");
+  assert(result.interiorInterpolates && result.edgeFallsBack, "The full Shadow Man frame must stay within the Habitación");
+  assert(result.solidFallsBack && result.wallInteriorFallsBack, "The solid wall must still block interpolation");
+  assert(result.gateClosed && result.blockedGateFallsBack, "The observer's closed gate must use the latest observation");
 }
 
 async function crossTo(page, key, room, cameraX) {
@@ -493,6 +575,6 @@ async function checkRoomsAndStaleGhost(host, guest, guestName, hostName) {
 }
 
 module.exports = {
-  captureGhostSweep, checkGhost, checkGhostJumps, checkRoomsAndStaleGhost, readScene, recordPrinceAndGhost, settle,
+  captureGhostSweep, checkGhost, checkGhostJumps, checkGhostWallSweep, checkRoomsAndStaleGhost, readScene, recordPrinceAndGhost, settle,
   spawnInRoom, waitForGhost
 };
