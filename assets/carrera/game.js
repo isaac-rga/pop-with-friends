@@ -119,9 +119,13 @@ export function registerRaceGame(game, frame) {
       if (!tile.isBarrier()) {
         return true;
       }
+      const collision = PrinceJS.Tile.Base.prototype.getBounds.call(tile).offset(roomX, roomY);
+      // Wall art starts above its solid row and can overlap the clear path above it.
+      if (tile.element === PrinceJS.Level.TILE_WALL && swept.bottom < collision.top) {
+        return true;
+      }
       // Base bounds include a fully closed gate even when the local gate is raised.
       const bounds = PrinceJS.Tile.Base.prototype.getBoundsAbs.call(tile);
-      const collision = PrinceJS.Tile.Base.prototype.getBounds.call(tile).offset(roomX, roomY);
       return !swept.intersects(bounds) && !swept.intersects(collision);
     });
   }
