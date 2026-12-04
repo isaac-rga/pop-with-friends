@@ -6,7 +6,7 @@ const { createServer } = require("node:net");
 const path = require("node:path");
 const { test } = require("node:test");
 const { chromium } = require("playwright");
-const { openRuntime, provisionTrial, sitesChromiumArgs } = require("./support/sites-runtime.cjs");
+const { openRuntime, sitesChromiumArgs, trialConfiguration } = require("./support/sites-runtime.cjs");
 const { spawnAtLevelOneExit, climbLevelOneExit } = require("./support/prince-level-one.cjs");
 const relayConfig = require("../cloudflare-relay/wrangler.json");
 
@@ -30,6 +30,8 @@ async function fixture(t, mode) {
   const relayOrigin = `https://relay.test:${port}`;
   const endpoint = `wss://relay.test:${port}/signal`;
   const keys = generateKeyPairSync("ed25519");
+  const { host: hostInvitation, guest: guestInvitation, bindings } = trialConfiguration();
+  const invitations = { host: hostInvitation, guest: guestInvitation };
   const wk = {
     name: "relay", modules: true,
     scriptPath: path.resolve(__dirname, "../cloudflare-relay", relayConfig.main),
@@ -43,6 +45,7 @@ async function fixture(t, mode) {
   const runtime = await openRuntime({
     port, https: true,
     bindings: {
+      ...bindings,
       CARRERA_RTC_RELAY_ORIGIN: relayOrigin,
       CARRERA_RTC_SIGNING_KEY: keys.privateKey.export({ type: "pkcs8", format: "der" }).toString("base64url")
     },
@@ -75,7 +78,6 @@ async function fixture(t, mode) {
   });
   t.after(() => runtime.close());
   assert.equal(new URL(runtime.base).origin, siteOrigin);
-  const invitations = await provisionTrial(runtime.db);
   const browser = await chromium.launch({
     executablePath: process.env.CHROMIUM_PATH || "/usr/bin/chromium",
     args: [...sitesChromiumArgs, "--host-resolver-rules=MAP relay.test 127.0.0.1", "--no-proxy-server"]

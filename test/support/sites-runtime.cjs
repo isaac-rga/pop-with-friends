@@ -10,7 +10,7 @@ const sitesChromiumArgs = [
 ];
 
 async function openRuntime({ dual = false, https = false, beforeTrialMigration,
-  bindings, outboundService, port, extraWorkers = [] } = {}) {
+  bindings, secondBindings = bindings, outboundService, port, extraWorkers = [] } = {}) {
   const root = path.resolve(__dirname, "../..");
   const output = path.join(root, "dist");
   const manifest = JSON.parse(await readFile(path.join(output, ".openai/hosting.json"), "utf8"));
@@ -28,7 +28,7 @@ async function openRuntime({ dual = false, https = false, beforeTrialMigration,
     port,
     https,
     log: new Log(LogLevel.NONE),
-    workers: [{ ...options, name: "first" }, ...(dual ? [{ ...options, name: "second" }] : []), ...extraWorkers]
+    workers: [{ ...options, name: "first" }, ...(dual ? [{ ...options, name: "second", bindings: secondBindings }] : []), ...extraWorkers]
   });
   try {
     const db = await mf.getD1Database(binding, "first");
@@ -57,14 +57,26 @@ async function openRuntime({ dual = false, https = false, beforeTrialMigration,
   }
 }
 
-async function provisionTrial(db, expiresAt = Date.now() + 60000) {
+function trialConfiguration(expiresAt = Date.now() + 5 * 60 * 1000) {
   const [host, guest] = Array.from({ length: 2 }, () => randomBytes(24).toString("base64url"));
   const digest = (token) => createHash("sha256").update(token).digest("hex");
+  return {
+    host, guest,
+    bindings: {
+      CARRERA_TRIAL_HOST_INVITATION_SHA256: digest(host),
+      CARRERA_TRIAL_GUEST_INVITATION_SHA256: digest(guest),
+      CARRERA_TRIAL_EXPIRES_AT_MS: String(expiresAt)
+    }
+  };
+}
+
+async function provisionTrial(db, expiresAt = Date.now() + 60000) {
+  const { host, guest, bindings } = trialConfiguration(expiresAt);
   await db.prepare(`
     INSERT INTO carrera_trial_admission (slot, host_invitation, guest_invitation, expires_at)
     VALUES (1, ?, ?, ?)
-  `).bind(digest(host), digest(guest), expiresAt).run();
+  `).bind(bindings.CARRERA_TRIAL_HOST_INVITATION_SHA256, bindings.CARRERA_TRIAL_GUEST_INVITATION_SHA256, expiresAt).run();
   return { host, guest };
 }
 
-module.exports = { openRuntime, provisionTrial, sitesChromiumArgs };
+module.exports = { openRuntime, provisionTrial, sitesChromiumArgs, trialConfiguration };

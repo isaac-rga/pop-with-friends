@@ -109,7 +109,15 @@ async function api(request, url, env, context) {
       throw new RoomError(400, "invalid_request", "Solicitud no válida.");
     }
     const trial = { invitation, recoveryHash, directEntry: directNotice === 1 };
-    return json(await (route === "trial/host" ? rooms.create(name, trial) : rooms.joinTrial(name, trial)), 201);
+    if (route === "trial/host") {
+      trial.provision = {
+        host: env.CARRERA_TRIAL_HOST_INVITATION_SHA256,
+        guest: env.CARRERA_TRIAL_GUEST_INVITATION_SHA256,
+        expiry: env.CARRERA_TRIAL_EXPIRES_AT_MS
+      };
+      return json(await rooms.create(name, trial), 201);
+    }
+    return json(await rooms.joinTrial(name, trial), 201);
   }
   const action = method === "GET" && route === "room/result" ? "result" :
     /^room\/(loaded|ready|unavailable|finish|ghost)$/.exec(route)?.[1];

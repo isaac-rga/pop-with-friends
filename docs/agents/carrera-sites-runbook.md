@@ -31,6 +31,24 @@ La prueba Worker lanza dos servicios workerd que usan la misma D1 de Miniflare. 
 - La admisión permite **12 Salas nuevas por cada ventana móvil de 60 segundos**, con un máximo de **128 Salas retenidas**. Se aplican ambos límites en la operación de creación de D1. La cuota temporal devuelve `429` con `Retry-After: 60`. La capacidad llena devuelve `503`. Entrar a una Sala existente no consume la cuota. La cuota global limita el consumo de almacenamiento y puede agotarse bajo abuso deliberado. El origen protege contra solicitudes desde otras páginas del navegador.
 - Cada Sala caduca a las **2 horas desde su creación**, sin prórroga. Las credenciales quedan inutilizables al vencer. La creación elimina las filas caducadas. El handler `scheduled` admite la purga sin tráfico y se comprueba en workerd. Su programación en Sites se verifica aparte. Sin un disparador activo, el borrado físico depende de la próxima creación. Las copias del proveedor siguen su política de retención.
 
+## Aprovisionar una Sala de prueba invitada
+
+Sites provisiona D1 y expone herramientas nativas de inspección de solo lectura. Su contrato reserva las migraciones para el esquema. Las migraciones `0002` y `0003` dejan vacías las tablas nuevas y conservan las filas existentes. La primera solicitud válida a `POST /api/carrera/trial/host` materializa la admisión y crea la Sala en el mismo lote transaccional D1.
+
+1. Para un ensayo autorizado, generar en privado dos tokens aleatorios independientes de 24 bytes, codificados en base64url sin relleno. Calcular el SHA-256 de cada cadena de 32 caracteres tal como aparece en el enlace. Mantener los tokens fuera del repositorio, del manifiesto, de las migraciones y de los logs.
+2. Configurar los tres valores juntos como secretos de ejecución del Site (`is_secret: true`). Sites los activa en el siguiente despliegue autorizado. Elegir el vencimiento teniendo en cuenta el tiempo de despliegue y entrada de los dos asientos.
+
+| Binding privado | Valor |
+| --- | --- |
+| `CARRERA_TRIAL_HOST_INVITATION_SHA256` | SHA-256 hexadecimal en minúsculas del token del anfitrión, 64 caracteres. |
+| `CARRERA_TRIAL_GUEST_INVITATION_SHA256` | SHA-256 hexadecimal en minúsculas del token del invitado, 64 caracteres y distinto del anterior. |
+| `CARRERA_TRIAL_EXPIRES_AT_MS` | Cadena decimal de milisegundos desde Unix epoch en UTC. En el momento de escribir, el reloj de D1 debe situarla en el futuro y a un máximo de 15 minutos. |
+
+3. Entregar a cada participante por canal privado su propio enlace HTTPS con el fragmento `carrera.html#trial=host.<token>` o `carrera.html#trial=guest.<token>`. Entra primero el anfitrión y después el invitado, antes del mismo vencimiento. Cada enlace se usa una vez. Una vez admitidos, ambos asientos pueden seguir jugando y recuperarse según la vigencia de la Sala.
+4. Para rotar, esperar a que caduquen la ventana de admisión y la Sala de prueba anterior, que conserva su vigencia de 2 horas desde que se creó. Generar ambos tokens nuevos, configurar los tres valores juntos y repetir la entrada del anfitrión. D1 conserva dos hashes por pareja retirada para rechazar su reutilización incluso en otra función o tras varias rotaciones. Una configuración ausente, inválida o caducada impide aprovisionar una pareja. Las invitaciones previamente admitidas siguen sujetas a su propio vencimiento.
+
+El arranque automático, la retirada y el respaldo HTTPS dependen de la configuración de transporte existente. Los bindings de admisión pueden usarse para el ensayo HTTPS por sí solo.
+
 ## Empaquetar para el Site público
 
 Realizar esta parte en el checkout de fuente **privado** del Site con el dueño de su configuración. El skill oficial de Sites indica abrirlo con `get_site`, la credencial de escritura de ese mismo Site y `site-workflow.mjs`. Usar sus argumentos documentados y pasar la credencial solo por stdin o por el proxy que devuelva el conector. Conservar el mismo `project_id` y la audiencia pública sin login.
