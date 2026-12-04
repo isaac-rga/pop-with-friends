@@ -2,6 +2,15 @@
 
 Prince of Persia reimplementation written in HTML5 / JavaScript (MS-DOS version)
 
+## Pop with Friends: inicio y juego
+
+- `/` muestra el plan de desarrollo y el botón **Jugar**, disponible en todas sus secciones.
+- `/jugar.html` abre el PrinceJS existente en modo individual. Sus recursos siguen en `assets/`, `lib/` y `src/`; no se ha cambiado el gameplay ni agregado multijugador.
+- `/planning/` y `/planning/index.html` redirigen al inicio, conservando los parámetros y la sección (`#validation`, por ejemplo). El plan se mantiene únicamente en `index.html`.
+- El seguimiento manual conserva la clave `pop-planning-checks-v1` de `localStorage`. Las marcas existentes se mantienen al usar el mismo navegador y origen (protocolo, dominio y puerto).
+- Para probar: `npm install`, `npm start` y abrir `http://localhost:8080/`. Los parámetros del juego se usan en su nueva ruta, por ejemplo `http://localhost:8080/jugar.html?level=1&strength=50`.
+- Las rutas relativas permiten servir también bajo un prefijo, por ejemplo `/pop-with-friends/`.
+
 ## Play Online
 
 - Browser: https://princejs.com
@@ -70,7 +79,8 @@ Prince of Persia reimplementation written in HTML5 / JavaScript (MS-DOS version)
 - Terminal:
   - `npm install`
   - `npm start`
-- Browser: `localhost:8080`
+- Plan: `http://localhost:8080/` → **Jugar**
+- Game directly: `http://localhost:8080/jugar.html`
 
 ## Options
 
