@@ -1,4 +1,5 @@
 import { GHOST_FRESH_MS, RACE_LIMIT_MS, RACE_SIGNAL_MS, roundMarkToTenths } from "../assets/carrera/race-time.mjs";
+import { advancesGhostSample, validGhostSample } from "../assets/carrera/ghost-sample.mjs";
 import { GHOST_FRAMES, GHOST_ROOMS } from "./level-one-art.mjs";
 
 export class RoomError extends Error {
@@ -21,31 +22,6 @@ const AVAILABILITY_MS = 1500;
 const RACE_AVAILABILITY_MS = 15000;
 const RESERVATION_MS = 60000;
 const GHOST_CLOCK_TOLERANCE_MS = 250;
-
-function validGhostSample(sample) {
-  const positiveInteger = (value) => Number.isSafeInteger(value) && value > 0;
-  if (!sample || Object.keys(sample).length !== 4 ||
-    !positiveInteger(sample.sequence) || !positiveInteger(sample.life) ||
-    !Number.isFinite(sample.observedMs) || sample.observedMs < 0) {
-    return false;
-  }
-  const { pose } = sample;
-  if (pose === null) {
-    return true;
-  }
-  if (!pose || Object.keys(pose).length !== (Object.hasOwn(pose, "crop") ? 6 : 5)) {
-    return false;
-  }
-  const { crop } = pose;
-  const validCrop = crop === undefined || (Array.isArray(crop) && crop.length === 4 && crop[0] === 0 &&
-    (crop[1] === 3 || crop[1] === 7) &&
-    crop.slice(2).every((size) => Number.isFinite(size) && size > 0 && size <= 128));
-  return validCrop && GHOST_ROOMS.has(pose.room) &&
-    Number.isFinite(pose.x) && pose.x >= -320 && pose.x <= 640 &&
-    Number.isFinite(pose.y) && pose.y >= -189 && pose.y <= 378 &&
-    (pose.face === -1 || pose.face === 1) &&
-    GHOST_FRAMES.has(pose.frame);
-}
 
 function lastContactAt(availableUntil) {
   // The stored timestamp includes the pre-start allowance, even during a race.
@@ -102,10 +78,13 @@ export class Rooms {
     return this.invitations.get(invitation);
   }
 
-  create(name) {
+  create(name, { interpolateGhost = false } = {}) {
     name = displayName(name);
     const invitation = this.token(24);
-    const room = { members: [], deadline: null, started: false, cancelled: false, revision: 0, closed: false };
+    const room = {
+      members: [], deadline: null, started: false, cancelled: false, revision: 0, closed: false,
+      ...(interpolateGhost ? { interpolateGhost: true } : {})
+    };
     this.invitations.set(invitation, room);
     return { invitation, ...this.addSeat(room, "host", name) };
   }
@@ -237,15 +216,16 @@ export class Rooms {
     }
     const elapsed = now - room.deadline;
     if (sample !== null) {
-      if (!validGhostSample(sample)) {
+      if (!validGhostSample(sample) ||
+        (sample.pose && (!GHOST_ROOMS.has(sample.pose.room) || !GHOST_FRAMES.has(sample.pose.frame)))) {
         throw new RoomError(400, "invalid_pose", "La muestra visual no es válida.");
       }
       const previous = member.ghost;
-      const continuesLife = previous?.life === sample.life && (previous.pose !== null || sample.pose === null);
-      if (elapsed >= 0 && sample.observedMs <= elapsed + GHOST_CLOCK_TOLERANCE_MS &&
+      // The trial uses the original timestamp to place poses on the render timeline.
+      const tolerance = room.interpolateGhost ? 0 : GHOST_CLOCK_TOLERANCE_MS;
+      if (elapsed >= 0 && sample.observedMs <= elapsed + tolerance &&
         elapsed - sample.observedMs < GHOST_FRESH_MS &&
-        (!previous || (sample.sequence > previous.sequence && (sample.life > previous.life || continuesLife) &&
-          sample.observedMs >= previous.observedMs))) {
+        advancesGhostSample(previous, sample, !room.interpolateGhost)) {
         member.ghost = { ...sample, observedMs: Math.min(sample.observedMs, elapsed) };
       }
     }
@@ -265,6 +245,7 @@ export class Rooms {
     const { deadline, started, cancelled, revision } = room;
     return {
       phase: started ? "started" : deadline !== null ? "countdown" : "waiting",
+      ...(room.interpolateGhost ? { interpolateGhost: true } : {}),
       ...(deadline !== null && !started ? { remainingMs: deadline - now } : {}),
       ...(started ? { raceId: room.raceId, startedAtMs: deadline, elapsedMs: now - deadline, result: raceResult(room) } : {}),
       ...(room.timedOut ? { timedOut: true } : {}),

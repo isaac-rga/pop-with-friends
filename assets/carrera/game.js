@@ -50,6 +50,7 @@ export function registerRaceGame(game, frame) {
   let life = 0;
   let ghost;
   let rivalPose;
+  let sampleGhost;
   level.create = function () {
     PrinceJS.Game.prototype.create.call(this);
     life++;
@@ -62,6 +63,38 @@ export function registerRaceGame(game, frame) {
     // Keep the tint visible when both Príncipes overlap, below the foreground tiles.
     this.world.addAt(ghost, this.world.getIndex(this.kid) + 1);
   };
+
+  function clearGhostPath(from, to) {
+    const room = level.level.rooms[from.room];
+    const fromFrame = game.cache.getFrameByName("kid", from.frame);
+    const toFrame = game.cache.getFrameByName("kid", to.frame);
+    if (!room || !fromFrame || !toFrame) {
+      return false;
+    }
+    // Test the whole swept sprite against the local barriers. Use full frames
+    // so that a crop or a gate in a different state cannot create a shortcut.
+    const width = Math.max(fromFrame.sourceSizeW, toFrame.sourceSizeW);
+    const height = Math.max(fromFrame.sourceSizeH, toFrame.sourceSizeH);
+    const left = Math.min(from.x, to.x) - (from.face === 1 ? width : 0);
+    const right = Math.max(from.x, to.x) + (from.face === -1 ? width : 0);
+    const top = Math.min(from.y, to.y) - height;
+    const bottom = Math.max(from.y, to.y);
+    if (left < 0 || top < 0 || right > PrinceJS.ROOM_WIDTH || bottom > PrinceJS.ROOM_HEIGHT) {
+      return false;
+    }
+    const roomX = room.x * PrinceJS.ROOM_WIDTH;
+    const roomY = room.y * PrinceJS.ROOM_HEIGHT;
+    const swept = new Phaser.Rectangle(roomX + left, roomY + top, right - left, bottom - top);
+    return room.tiles.every((tile) => {
+      if (!tile.isBarrier()) {
+        return true;
+      }
+      // Base bounds include a fully closed gate even when the local gate is raised.
+      const bounds = PrinceJS.Tile.Base.prototype.getBoundsAbs.call(tile);
+      const collision = PrinceJS.Tile.Base.prototype.getBounds.call(tile).offset(roomX, roomY);
+      return !swept.intersects(bounds) && !swept.intersects(collision);
+    });
+  }
 
   function drawGhost() {
     if (!ghost) {
@@ -87,6 +120,9 @@ export function registerRaceGame(game, frame) {
     rivalPose = detail;
     drawGhost();
   });
+  frame.addEventListener("carrera:ghost-sampler", ({ detail }) => {
+    sampleGhost = detail;
+  }, { once: true });
   frame.addEventListener("carrera:stop", () => {
     finished = true;
     drawGhost();
@@ -96,6 +132,16 @@ export function registerRaceGame(game, frame) {
   level.update = function () {
     if (!finished) {
       PrinceJS.Game.prototype.update.call(this);
+    }
+  };
+  level.preRender = function () {
+    if (sampleGhost && ghost) {
+      rivalPose = sampleGhost(clearGhostPath);
+      drawGhost();
+      // Phaser has already updated the stage transforms for this frame.
+      if (ghost.visible) {
+        ghost.updateTransform();
+      }
     }
   };
   level.updateWorld = function () {
@@ -130,7 +176,9 @@ export function registerRaceGame(game, frame) {
     } : null;
     // A null pose marks a death. An unavailable room clears the queued observation instead.
     emit("carrera:pose", { room: kid.alive && !room ? null : kid.room, life, pose });
-    drawGhost();
+    if (!sampleGhost) {
+      drawGhost();
+    }
   };
 
   // PrinceJS calls this from the last command of the stair animation,

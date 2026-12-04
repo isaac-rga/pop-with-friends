@@ -53,6 +53,25 @@ test("guest joins via invitation and both independent credentials read the same 
   }
 });
 
+test("enabling the local trial designates only the first Sala for both seats", async (t) => {
+  const origin = await serve(t, { ghostTestRoom: true });
+  const base = origin + "/api/carrera";
+  const create = async (name) => (await (await post(base + "/rooms", { name })).json());
+  assert.equal((await post(base + "/rooms", { name: "Sala falsa", interpolateGhost: true })).status, 400);
+  const designated = await create("Primera Sala");
+  const ordinary = await create("Segunda Sala");
+  assert.equal(designated.room.interpolateGhost, true);
+  assert.equal(ordinary.room.interpolateGhost, undefined);
+
+  for (const host of [designated, ordinary]) {
+    const guest = await (await post(base + "/invitations/" + host.invitation + "/join", { name: "Invitado" })).json();
+    for (const seat of [host, guest]) {
+      const response = await fetch(base + "/room", { headers: { Authorization: "Bearer " + seat.memberToken } });
+      assert.equal((await response.json()).interpolateGhost, host.room.interpolateGhost);
+    }
+  }
+});
+
 test("simultaneous guests cannot claim a third seat", async (t) => {
   const origin = await serve(t);
   const host = await (await post(`${origin}/api/carrera/rooms`, { name: "Host de prueba" })).json();
@@ -145,9 +164,9 @@ test("prototype serves the real site under a prefix without exposing repository 
   assert.equal((await fetch(`${origin}/api/carrera/room`)).status, 404);
 });
 
-async function racePair(t) {
+async function racePair(t, options) {
   let time = 0;
-  const origin = await serve(t, { now: () => time });
+  const origin = await serve(t, { now: () => time, ...options });
   const base = origin + "/api/carrera";
   const host = await (await post(base + "/rooms", { name: "Anfitrión" })).json();
   const guest = await (await post(base + "/invitations/" + host.invitation + "/join", { name: "Invitado" })).json();
@@ -223,6 +242,23 @@ test("only the racing seats exchange the rival's observed pose while it is fresh
   await guest(); // The session is available even though the pose has expired.
   assert.equal((await watch()).body.sample, undefined);
   assert.equal((await host("result")).body.result.outcome, "pending");
+});
+
+test("the trial keeps the original capture time and rejects duplicate or future capture times", async (t) => {
+  const pair = await racePair(t, { ghostTestRoom: true });
+  const { host, guest, advance } = pair;
+  await startRace(pair);
+  const { raceId } = (await host()).body;
+  advance(80);
+  const sample = {
+    sequence: 1, life: 1, observedMs: 64.5,
+    pose: { room: 1, x: 104, y: 61, face: -1, frame: "kid-16" }
+  };
+  const publish = (sample) => guest("ghost", 0, { raceId, sample });
+  await publish(sample);
+  await publish({ ...sample, sequence: 2 });
+  await publish({ ...sample, sequence: 3, observedMs: 81 });
+  assert.deepEqual((await host("ghost", 0, { raceId, sample: null })).body.sample, { ...sample, ageMs: 15.5 });
 });
 
 test("a delayed pose cannot replay an old Habitación or revive a previous life", async (t) => {

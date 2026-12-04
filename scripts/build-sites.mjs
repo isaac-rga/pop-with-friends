@@ -76,10 +76,12 @@ async function source(file, imports = []) {
 const worker = [
   // workerd interprets named exports as entry points and rejects scalar constants.
   (await source("assets/carrera/race-time.mjs")).replace(/^export (?=const )/gm, ""),
+  (await source("assets/carrera/ghost-sample.mjs")).replace(/^export (?=function )/gm, ""),
   `const GHOST_FRAMES = new Set(${JSON.stringify([...GHOST_FRAMES])});`,
   `const GHOST_ROOMS = new Set(${JSON.stringify([...GHOST_ROOMS])});`,
   await source("shared/rooms.mjs", [
     'import { GHOST_FRESH_MS, RACE_LIMIT_MS, RACE_SIGNAL_MS, roundMarkToTenths } from "../assets/carrera/race-time.mjs";',
+    'import { advancesGhostSample, validGhostSample } from "../assets/carrera/ghost-sample.mjs";',
     'import { GHOST_FRAMES, GHOST_ROOMS } from "./level-one-art.mjs";'
   ]),
   await source("sites/d1-rooms.mjs", ['import { Rooms, RoomError, randomToken } from "../shared/rooms.mjs";']),

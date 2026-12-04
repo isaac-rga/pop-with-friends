@@ -90,12 +90,13 @@ async function readFields(request, fields = ["name"]) {
   return body;
 }
 
-function createPrototypeServer({ basePath = "", now = () => performance.now() } = {}) {
+function createPrototypeServer({ basePath = "", now = () => performance.now(), ghostTestRoom = false } = {}) {
   basePath = basePath.replace(/\/$/, "");
   if (basePath && !/^\/[a-zA-Z0-9/_-]+$/.test(basePath)) {
     throw new Error("Invalid base path");
   }
   const rooms = new Rooms(now);
+  let designateNextRoom = ghostTestRoom;
   const server = http.createServer(async (request, response) => {
     try {
       const host = request.headers.host?.toLowerCase();
@@ -115,7 +116,13 @@ function createPrototypeServer({ basePath = "", now = () => performance.now() } 
       const token = request.headers.authorization?.match(/^Bearer ([A-Za-z0-9_-]+)$/)?.[1];
       if (request.method === "POST" && (pathname === "/api/carrera/rooms" || invitation?.[2] === "join")) {
         const { name } = await readFields(request);
-        json(response, 201, invitation ? rooms.join(invitation[1], name) : rooms.create(name));
+        if (invitation) {
+          json(response, 201, rooms.join(invitation[1], name));
+        } else {
+          const created = rooms.create(name, { interpolateGhost: designateNextRoom });
+          designateNextRoom = false;
+          json(response, 201, created);
+        }
       } else if (request.method === "POST" && pathname === "/api/carrera/join") {
         const { invitation, name } = await readFields(request, ["invitation", "name"]);
         json(response, 201, rooms.join(invitation, name));
@@ -167,7 +174,10 @@ function createPrototypeServer({ basePath = "", now = () => performance.now() } 
 module.exports = { createPrototypeServer };
 
 if (require.main === module) {
-  const server = createPrototypeServer({ basePath: process.env.BASE_PATH || "" });
+  const server = createPrototypeServer({
+    basePath: process.env.BASE_PATH || "",
+    ghostTestRoom: process.env.CARRERA_GHOST_TEST_ROOM === "1"
+  });
   const port = Number(process.env.PORT || 3000);
   server.listen(port, "127.0.0.1", () => {
     process.stdout.write(`Prototipo local: http://127.0.0.1:${server.address().port}${process.env.BASE_PATH || ""}/\n`);
