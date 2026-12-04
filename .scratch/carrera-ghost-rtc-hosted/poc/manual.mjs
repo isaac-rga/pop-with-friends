@@ -74,8 +74,10 @@ export async function startAttempt({
     throw new Error("Configuración inválida");
   }
   const binding = scopeFields.map((field) => scope[field]);
-  const deadline = now() + lifetimeMs;
-  const monotonicDeadline = monotonicNow() + lifetimeMs;
+  const startedAt = now();
+  const startedMonotonic = monotonicNow();
+  const deadline = startedAt + lifetimeMs;
+  const currentTime = () => Math.max(now(), startedAt + Math.floor(monotonicNow() - startedMonotonic));
   const peer = roles[1 - seat];
   let phase = "key";
   let keys;
@@ -98,7 +100,7 @@ export async function startAttempt({
 
   function requireActive() {
     if (phase === "closed") throw new Error();
-    if (now() >= deadline || monotonicNow() >= monotonicDeadline) {
+    if (currentTime() >= deadline) {
       end("Intento vencido");
       throw new Error();
     }
@@ -145,15 +147,15 @@ export async function startAttempt({
   function scheduleEnd() {
     timer = setTimeout(() => {
       if (check()) scheduleEnd();
-    }, Math.max(0, Math.min(deadline - now(), monotonicDeadline - monotonicNow())));
+    }, Math.max(0, deadline - currentTime()));
   }
   scheduleEnd();
 
   async function seal(kind, plaintext) {
-    const expiresAt = Math.min(now() + envelopeLifetimeMs, deadline);
+    const expiresAt = Math.min(currentTime() + envelopeLifetimeMs, deadline);
     const ciphertext = await crypto.subtle.encrypt(cipherParams(digest, role, kind, expiresAt), keys[seat], plaintext);
     requireActive();
-    if (now() >= expiresAt) throw new Error();
+    if (currentTime() >= expiresAt) throw new Error();
     return JSON.stringify([kind, expiresAt, base64(ciphertext)]);
   }
 
@@ -205,16 +207,23 @@ export async function startAttempt({
       const [kind, expiresAt, body] = parse(token);
       const expectedPhase = role === "host" ? "answer" : "offer";
       const expectedKind = phase === "proof" ? "confirm" : expectedPhase;
+      const receivedAt = currentTime();
       if ((phase !== "proof" && phase !== expectedPhase) || kind !== expectedKind ||
-          !Number.isSafeInteger(expiresAt) || expiresAt <= now() || expiresAt > now() + envelopeLifetimeMs) {
+          !Number.isSafeInteger(expiresAt) || expiresAt <= receivedAt || expiresAt > receivedAt + envelopeLifetimeMs) {
         throw new Error();
       }
       const ciphertext = bytesFromBase64(body);
       if (ciphertext.byteLength <= 16 || ciphertext.byteLength > maxDescription + 16) throw new Error();
       const plaintext = await crypto.subtle.decrypt(cipherParams(digest, peer, kind, expiresAt), keys[1 - seat], ciphertext);
       requireActive();
-      if (now() >= expiresAt) throw new Error();
-      const text = decode(plaintext);
+      if (currentTime() >= expiresAt) throw new Error();
+      const clearBytes = new Uint8Array(plaintext);
+      let text;
+      try {
+        text = decode(clearBytes);
+      } finally {
+        clearBytes.fill(0);
+      }
       if (kind === "confirm") {
         if (text !== protocol) throw new Error();
         phase = "offer";

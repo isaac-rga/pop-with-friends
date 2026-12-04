@@ -1,5 +1,5 @@
 import { descriptions } from "./fixtures.mjs";
-import { startAttempt } from "./manual.mjs";
+import { maxToken, startAttempt } from "./manual.mjs";
 
 const control = (id) => document.getElementById(id);
 const role = control("role");
@@ -15,10 +15,11 @@ const send = control("send");
 const fallbackLabel = "HTTPS de respaldo (simulado)";
 let attempt;
 let consent = true;
-let phase = "key";
+let paired = false;
 let outputTimer;
 let outputDeadline;
 let complete = false;
+input.maxLength = maxToken;
 
 function showToken(token) {
   clearTimeout(outputTimer);
@@ -42,7 +43,7 @@ function fallback() {
   showToken("");
   input.value = "";
   clearComparison();
-  revoke.disabled = receive.disabled = send.disabled = true;
+  revoke.disabled = receive.disabled = send.disabled = input.disabled = true;
   status.textContent = fallbackLabel;
 }
 
@@ -75,7 +76,7 @@ bind("start", async () => {
     onFallback: fallback
   });
   showToken(attempt.hello);
-  revoke.disabled = receive.disabled = false;
+  revoke.disabled = receive.disabled = input.disabled = false;
   status.textContent = "Intercambia las claves públicas";
 });
 
@@ -83,12 +84,12 @@ bind("receive", async () => {
   const token = input.value.trim();
   if (!token) return;
   input.value = "";
-  if (phase === "key") {
+  if (!paired) {
     const code = await attempt.pair(token);
     fingerprint.textContent = code;
     comparison.hidden = false;
-    phase = "compare";
-    receive.disabled = true;
+    paired = true;
+    input.disabled = receive.disabled = true;
     status.textContent = "Verifica las huellas por un canal autenticado";
     return;
   }
@@ -100,7 +101,7 @@ bind("receive", async () => {
   }
   complete = result.kind === "answer";
   send.disabled = complete;
-  receive.disabled = true;
+  input.disabled = receive.disabled = true;
   status.textContent = result.kind === "offer" ? "Oferta sintética recibida" : "Respuesta sintética recibida";
 });
 
@@ -108,8 +109,7 @@ bind("confirm", async () => {
   const token = await attempt.confirm(observed.value.trim().toLowerCase());
   showToken(token);
   clearComparison();
-  receive.disabled = false;
-  phase = "proof";
+  input.disabled = receive.disabled = false;
   status.textContent = "Intercambia las confirmaciones cifradas";
 });
 

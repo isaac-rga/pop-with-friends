@@ -26,9 +26,9 @@ async function peer(role, overrides = {}) {
   return { attempt, admission, fallbacks };
 }
 
-async function pair(t, options) {
-  const host = await peer("host", options);
-  const guest = await peer("guest", options);
+async function pair(t, hostOptions, guestOptions = hostOptions) {
+  const host = await peer("host", hostOptions);
+  const guest = await peer("guest", guestOptions);
   t.after(() => { host.attempt.cancel(); guest.attempt.cancel(); });
   const [hostCode, guestCode] = await Promise.all([
     host.attempt.pair(guest.attempt.hello),
@@ -39,8 +39,8 @@ async function pair(t, options) {
   return { host, guest, hostCode, guestCode };
 }
 
-async function authenticate(t, options) {
-  const { host, guest, hostCode, guestCode } = await pair(t, options);
+async function authenticate(t, hostOptions, guestOptions) {
+  const { host, guest, hostCode, guestCode } = await pair(t, hostOptions, guestOptions);
   const [hostProof, guestProof] = await Promise.all([
     host.attempt.confirm(guestCode), guest.attempt.confirm(hostCode)
   ]);
@@ -51,11 +51,15 @@ async function authenticate(t, options) {
 test("los dos asientos confirman la huella y entregan una oferta y una respuesta cifradas", async (t) => {
   const { host, guest } = await authenticate(t);
   const offer = await host.attempt.send(descriptions.offer);
-  assert.doesNotMatch(offer, /192\.0\.2\.1|candidate|webrtc-datachannel/);
-  assert.deepEqual(await guest.attempt.receive(offer), { kind: "offer", text: descriptions.offer });
+  assert.ok(!/192\.0\.2\.1|candidate|webrtc-datachannel/.test(offer), "La oferta debe viajar cifrada");
+  const receivedOffer = await guest.attempt.receive(offer);
+  assert.equal(receivedOffer.kind, "offer");
+  assert.ok(receivedOffer.text === descriptions.offer, "La oferta sintética debe llegar intacta");
   const answer = await guest.attempt.send(descriptions.answer);
-  assert.doesNotMatch(answer, /198\.51\.100\.1|candidate|webrtc-datachannel/);
-  assert.deepEqual(await host.attempt.receive(answer), { kind: "answer", text: descriptions.answer });
+  assert.ok(!/198\.51\.100\.1|candidate|webrtc-datachannel/.test(answer), "La respuesta debe viajar cifrada");
+  const receivedAnswer = await host.attempt.receive(answer);
+  assert.equal(receivedAnswer.kind, "answer");
+  assert.ok(receivedAnswer.text === descriptions.answer, "La respuesta sintética debe llegar intacta");
 });
 
 test("los dos consentimientos y las dos confirmaciones preceden a la oferta", async (t) => {
@@ -169,11 +173,40 @@ test("solo se cifra un ejemplar por fase y se limitan los bytes del sobre", asyn
     first.host.attempt.send("a".repeat(6144)), first.host.attempt.send("segundo")
   ]);
   assert.equal(results[0].status, "fulfilled");
-  assert.ok(results[0].value.length < 12 * 1024);
+  assert.equal(results[0].value.length, 8242);
   assert.equal(results[1].status, "rejected");
   assert.equal((await first.guest.attempt.receive(results[0].value)).text.length, 6144);
 
   const oversized = await authenticate(t);
   await assert.rejects(oversized.host.attempt.send("á".repeat(3073)), /Señalización no disponible/);
   await assert.rejects(oversized.guest.attempt.receive("a".repeat(12 * 1024 + 1)), /Señalización no disponible/);
+});
+
+test("la caducidad del sobre resiste el retroceso de reloj y falla cerrada con relojes dispares", async (t) => {
+  const start = Date.now();
+  let wallTime = start;
+  let elapsed = 0;
+  const first = await authenticate(t, { now: () => wallTime, monotonicNow: () => elapsed });
+  const firstOffer = await first.host.attempt.send(descriptions.offer);
+  wallTime -= 60_000;
+  elapsed = envelopeLifetimeMs;
+  await assert.rejects(first.guest.attempt.receive(firstOffer), /Señalización no disponible/);
+
+  const fixedClock = { now: () => start, monotonicNow: () => 0 };
+  let hostClock = start;
+  const second = await authenticate(t, { ...fixedClock, now: () => hostClock }, fixedClock);
+  hostClock += 1;
+  const secondOffer = await second.host.attempt.send(descriptions.offer);
+  await assert.rejects(second.guest.attempt.receive(secondOffer), /Señalización no disponible/);
+});
+
+test("el estado compartido de admisión simulado invalida un sobre pendiente antes de recibirlo", async (t) => {
+  const admission = { ...scope, hostConsent: true, guestConsent: true };
+  const { host, guest } = await authenticate(t, { readAdmission: () => admission });
+  const offer = await host.attempt.send(descriptions.offer);
+  admission.hostConsent = false;
+  host.attempt.cancel();
+  await assert.rejects(guest.attempt.receive(offer), /Señalización no disponible/);
+  assert.deepEqual(host.fallbacks, ["Consentimiento revocado"]);
+  assert.deepEqual(guest.fallbacks, ["Admisión o consentimiento vencido"]);
 });

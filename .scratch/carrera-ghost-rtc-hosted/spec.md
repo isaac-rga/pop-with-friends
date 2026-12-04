@@ -85,5 +85,5 @@ Integración del PoC en Carrera, despliegue, cambios a `master` o a `release`, i
 ## Orden propuesto
 
 1. [01. Verificar un buzón efímero en Sites](issues/01-verificar-buzon-efimero.md). Si la capacidad sigue sin acreditarse, conservar el bloqueo alojado y usar el ensayo local admisible.
-2. [02. Jugar por HTTPS en una Sala de prueba invitada](issues/02-jugar-sala-prueba-invitada.md). Puede diseñarse de forma independiente. Conviene ejecutar después de 01 para evitar preparar un ensayo alojado que no se podrá activar.
+2. [02. Jugar por HTTPS en una Sala de prueba invitada](issues/02-jugar-sala-prueba-invitada.md). La admisión HTTPS es independiente y ya pasó las comprobaciones de preintegración en `ee68c2ee833b9e3985428e9debb99ead53f51473`. Su prueba alojada sigue su propio flujo.
 3. [03. Dibujar el Ghost por WebRTC con respaldo HTTPS](issues/03-ghost-directo-con-respaldo.md). Depende de 01 y 02. La integración depende, además, de verificar el fix separado del arranque. Tras las comprobaciones del candidato procede la partida manual de Isaac y Coco, con la autorización correspondiente para la versión alojada.
