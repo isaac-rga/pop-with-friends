@@ -37,7 +37,7 @@
         <span class="step" aria-hidden="true">02 / SALA PRIVADA</span>
         <h2 id="room-title" tabindex="-1">Tu sala</h2>
         <p id="occupancy" role="status"></p>
-        <ul id="members" aria-label="Jugadores"></ul>
+        <ul id="members" role="list" aria-label="Jugadores"></ul>
         <div id="invitation-panel" hidden>
           <label for="invitation">Enlace de invitación</label>
           <div class="invite-row"><input id="invitation" type="text" readonly /><button id="copy" type="button">Copiar enlace</button></div>
@@ -50,6 +50,7 @@
         <p class="notice">Si recargas o pierdes conexión antes de arrancar, puedes recuperar tu asiento durante 60 segundos en este navegador.</p>
       </section>
       <section id="race-game" aria-label="Carrera en curso">
+        <p id="trial-transport" hidden>Transporte del Ghost <strong id="ghost-transport-mode">HTTPS</strong></p>
         <p id="race-status" role="status" hidden>Iniciando el nivel 1…</p>
         <p id="race-time" hidden>Cronómetro <span id="race-clock" role="timer" aria-label="Cronómetro"></span></p>
         <p id="race-mark" hidden>Marca <strong id="race-mark-time"></strong></p>

@@ -65,6 +65,10 @@ async function api(request, url, env) {
   const method = request.method;
   const route = url.pathname.slice("/api/carrera/".length);
   const token = request.headers.get("authorization")?.match(/^Bearer ([A-Za-z0-9_-]{43})$/)?.[1];
+  const secure = url.protocol === "https:";
+  if (route.startsWith("trial/") && !secure) {
+    throw new RoomError(403, "https_required", "Abre la sala de prueba por HTTPS.");
+  }
 
   if (method === "POST" && route === "rooms") {
     const { name } = await readBody(request, ["name"]);
@@ -74,9 +78,17 @@ async function api(request, url, env) {
     const { name, invitation } = await readBody(request, ["name", "invitation"]);
     return json(await rooms.join(invitation, name), 201);
   }
+  if (method === "POST" && (route === "trial/host" || route === "trial/guest")) {
+    const { name, invitation, recoveryHash } = await readBody(request, ["name", "invitation", "recoveryHash"]);
+    if (typeof recoveryHash !== "string" || !/^[0-9a-f]{64}$/.test(recoveryHash)) {
+      throw new RoomError(400, "invalid_request", "Solicitud no válida.");
+    }
+    const trial = { invitation, recoveryHash };
+    return json(await (route === "trial/host" ? rooms.create(name, trial) : rooms.joinTrial(name, trial)), 201);
+  }
   const action = method === "GET" && route === "room/result" ? "result" :
     /^room\/(loaded|ready|unavailable|finish|ghost)$/.exec(route)?.[1];
-  if ((method === "POST" && (route === "resume" || action)) ||
+  if ((method === "POST" && (route === "resume" || route === "trial/resume" || action)) ||
       (method === "GET" && (route === "room" || action === "result"))) {
     if (!token) {
       throw new RoomError(401, "not_a_member", "No tienes un asiento en esta sala.");
@@ -85,16 +97,20 @@ async function api(request, url, env) {
       const { invitation } = await readBody(request, ["invitation"]);
       return json(await rooms.resume(invitation, token));
     }
+    if (route === "trial/resume") {
+      return json(await rooms.resume(undefined, token));
+    }
+    const snapshot = (details) => rooms.snapshot(token, action, { secure, ...details });
     if (action === "ghost") {
       const details = await readBody(request, ["raceId", "sample"]);
-      return json(await rooms.snapshot(token, action, details));
+      return json(await snapshot(details));
     }
     if (action === "finish" || (action === "unavailable" && request.headers.has("content-type"))) {
       const { markMs } = await readBody(request, ["markMs"]);
-      return json(await rooms.snapshot(token, action, { markMs }));
+      return json(await snapshot({ markMs }));
     }
     const revision = Number(url.searchParams.get("revision") ?? NaN);
-    return json(await rooms.snapshot(token, action, { revision }));
+    return json(await snapshot({ revision }));
   }
   return json({ code: "not_found", message: "Ruta no disponible." }, 404);
 }

@@ -7,19 +7,47 @@ const ROOM_LIMIT = 128;
 const CREATION_LIMIT = 12;
 const CREATION_WINDOW_SECONDS = 60;
 const ATTEMPTS = 8;
+const TRIAL_ROOM = "json_extract(state, '$.trialRoom') = 1";
+const ORDINARY_ROOM = "json_extract(state, '$.trialRoom') IS NOT 1";
+const TRIAL_HOST = `
+  SELECT 1 FROM carrera_trial_admission WHERE slot = 1
+    AND host_invitation = ? AND expires_at > ${D1_NOW} AND room_id IS NULL
+`;
+const ROOM_LOOKUP = {
+  invitation: `id = ? AND ${ORDINARY_ROOM}`,
+  seat: "(host_seat = ? OR guest_seat = ?)",
+  trialGuest: `
+    id = (SELECT room_id FROM carrera_trial_admission WHERE slot = 1
+      AND guest_invitation = ? AND expires_at > ${D1_NOW})
+    AND ${TRIAL_ROOM}
+    AND json_extract(state, '$.trialGuestClaimed') IS NOT 1
+  `,
+  trialResume: `
+    ${TRIAL_ROOM}
+    AND EXISTS (
+      SELECT 1 FROM json_each(state, '$.members')
+      WHERE json_extract(value, '$.resumeToken') = ?
+    )
+  `
+};
+
+function invalidInvitation() {
+  return new RoomError(404, "invalid_invitation", "Enlace de invitación no válido.");
+}
 
 async function digest(token) {
   const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token)));
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-async function issue(count) {
+async function issue(count, recoveryHash) {
   const tokens = Array.from({ length: count }, () => randomToken(32));
   const hashes = await Promise.all(tokens.map(digest));
   const byHash = new Map(hashes.map((hash, i) => [hash, tokens[i]]));
+  const credentials = recoveryHash === undefined ? hashes : [recoveryHash, ...hashes];
   let next = 0;
   return {
-    next: () => hashes[next++],
+    next: () => credentials[next++],
     expose(result) {
       if (!result.memberToken) {
         return result;
@@ -46,29 +74,52 @@ export class D1Rooms {
     this.database = database;
   }
 
-  async create(name) {
+  async create(name, trial) {
+    const trialRoom = trial !== undefined;
+    const admission = trialRoom ? await digest(trial.invitation) : null;
+    const limit = trialRoom ? `
+      EXISTS (${TRIAL_HOST}) AND NOT EXISTS (
+        SELECT 1 FROM carrera_rooms WHERE ${TRIAL_ROOM} AND expires_at > ${D1_NOW}
+      )
+    ` : `
+      (SELECT count(*) FROM carrera_rooms WHERE ${ORDINARY_ROOM}) < ?
+      AND (SELECT count(*) FROM carrera_rooms WHERE ${ORDINARY_ROOM} AND created_at > ${D1_NOW} - ?) < ?
+    `;
     const invitation = randomToken(24);
     const id = await digest(invitation);
-    const keys = await issue(2);
-    const room = new Rooms(() => 0, (size) => size === 24 ? id : keys.next());
+    const keys = await issue(trialRoom ? 1 : 2, trial?.recoveryHash);
+    const rooms = new Rooms(() => 0, (size) => size === 24 ? id : keys.next());
     // Creation and pruning are serialized by D1. The deadline and first heartbeat use DB time.
-    const initial = room.create(name, { interpolateGhost: true });
-    const state = room.state(id);
-    const [, inserted, capacity] = await this.database.batch([
-      this.expiredRooms(),
+    const { role, room, memberToken, resumeToken } = rooms.create(name, { interpolateGhost: true, trialRoom });
+    const state = JSON.stringify(rooms.state(id));
+    const statements = [
+      trialRoom ? this.database.prepare(`
+        DELETE FROM carrera_rooms WHERE expires_at <= ${D1_NOW} AND ${TRIAL_ROOM} AND EXISTS (${TRIAL_HOST})
+      `).bind(admission) : this.expiredRooms(),
       this.database.prepare(`
         INSERT INTO carrera_rooms (id, state, host_seat, expires_at, created_at)
         SELECT ?, json_set(?, '$.members[0].availableUntil',
           ${D1_NOW} + json_extract(?, '$.members[0].availableUntil')), ?, ${D1_NOW} + ?, ${D1_NOW}
-        WHERE (SELECT count(*) FROM carrera_rooms) < ?
-          AND (SELECT count(*) FROM carrera_rooms WHERE created_at > ${D1_NOW} - ?) < ?
+        WHERE ${limit}
       `).bind(
-        id, JSON.stringify(state), JSON.stringify(state), initial.memberToken, TTL_MS, ROOM_LIMIT,
-        CREATION_WINDOW_SECONDS * 1000, CREATION_LIMIT
-      ),
-      this.database.prepare("SELECT count(*) AS retained FROM carrera_rooms")
-    ]);
+        id, state, state, memberToken, TTL_MS,
+        ...(trialRoom ? [admission] : [ROOM_LIMIT, CREATION_WINDOW_SECONDS * 1000, CREATION_LIMIT])
+      )
+    ];
+    if (trialRoom) {
+      // Only the transaction that inserted this room can consume the host invitation.
+      statements.push(this.database.prepare(`
+        UPDATE carrera_trial_admission SET room_id = ?
+        WHERE slot = 1 AND EXISTS (SELECT 1 FROM carrera_rooms WHERE id = ? AND host_seat = ?)
+      `).bind(id, id, memberToken));
+    } else {
+      statements.push(this.database.prepare(`SELECT count(*) AS retained FROM carrera_rooms WHERE ${ORDINARY_ROOM}`));
+    }
+    const [, inserted, capacity] = await this.database.batch(statements);
     if (inserted.meta.changes !== 1) {
+      if (trialRoom) {
+        throw invalidInvitation();
+      }
       if (capacity.results[0].retained >= ROOM_LIMIT) {
         throw new RoomError(503, "rooms_full", "No se pueden crear más salas ahora.");
       }
@@ -76,28 +127,51 @@ export class D1Rooms {
       error.retryAfter = CREATION_WINDOW_SECONDS;
       throw error;
     }
-    return { ...keys.expose(initial), invitation };
+    return { ...keys.expose({ role, room, memberToken, resumeToken }), ...(trialRoom ? {} : { invitation }) };
   }
 
   async join(invitation, name) {
-    return this.change("invitation", invitation, 2, (room, id) => room.join(id, name));
+    return this.change("invitation", await digest(invitation), 2, (room, row) => room.join(row.id, name));
+  }
+
+  async joinTrial(name, { invitation, recoveryHash }) {
+    return this.change("trialGuest", await digest(invitation), 1, (room, row) => {
+      const state = room.state(row.id);
+      if (state.members.some((member) => member.resumeToken === recoveryHash)) {
+        throw new RoomError(400, "invalid_request", "Solicitud no válida.");
+      }
+      const joined = room.join(row.id, name);
+      // The invitation stays spent even if the guest's reservation later expires.
+      state.trialGuestClaimed = true;
+      return joined;
+    }, recoveryHash);
   }
 
   async resume(invitation, resumeToken) {
     const hash = await digest(resumeToken);
-    const result = await this.change("invitation", invitation, 1, (room, id) => room.resume(id, hash));
-    return { ...result, resumeToken };
+    const kind = invitation === undefined ? "trialResume" : "invitation";
+    const scopeHash = invitation === undefined ? hash : await digest(invitation);
+    const result = await this.change(kind, scopeHash, 1, (room, row) => room.resume(row.id, hash));
+    return kind === "trialResume" ? result : { ...result, resumeToken };
   }
 
-  async snapshot(token, action, details) {
-    return this.change("seat", token, 0, (room, hash) => room.snapshot(hash, action, details));
+  async snapshot(token, action, { secure, ...details }) {
+    const hash = await digest(token);
+    return this.change("seat", hash, 0, (room, row) => {
+      if (!secure && room.state(row.id).trialRoom === true) {
+        throw new RoomError(403, "https_required", "Abre la sala de prueba por HTTPS.");
+      }
+      return room.snapshot(hash, action, details);
+    });
   }
 
-  async change(kind, credential, newTokens, operation) {
-    const hash = await digest(credential);
-    const byInvitation = kind === "invitation";
-    const lookup = byInvitation ? "id = ?" : "(host_seat = ? OR guest_seat = ?)";
-    const values = byInvitation ? [hash] : [hash, hash];
+  async change(kind, hash, newTokens, operation, recoveryHash) {
+    const byInvitation = kind === "invitation" || kind === "trialGuest";
+    const lookup = ROOM_LOOKUP[kind];
+    const values = kind === "seat" ? [hash, hash] : [hash];
+    // Recheck the admission window on the write that spends a guest invitation.
+    const admissionGuard = kind === "trialGuest" ? `AND ${lookup}` : "";
+    const admissionValues = kind === "trialGuest" ? values : [];
     for (let i = 0; i < ATTEMPTS; i++) {
       // The binding (without a replica session) reads the primary. The version check
       // serializes this transition with other isolates, including GET heartbeats.
@@ -107,18 +181,18 @@ export class D1Rooms {
       `).bind(...values).first();
       if (!row) {
         if (byInvitation) {
-          throw new RoomError(404, "invalid_invitation", "Enlace de invitación no válido.");
+          throw invalidInvitation();
         }
         throw new RoomError(401, "not_a_member", "El asiento ya no está disponible.");
       }
 
-      const keys = await issue(newTokens);
+      const keys = await issue(newTokens, recoveryHash);
       const rooms = new Rooms(() => row.now, keys.next);
       rooms.restore(row.id, JSON.parse(row.state));
       let result;
       let rejection;
       try {
-        result = operation(rooms, hash);
+        result = operation(rooms, row);
       } catch (error) {
         if (!(error instanceof RoomError)) {
           throw error;
@@ -130,8 +204,8 @@ export class D1Rooms {
       if (updated !== row.state) {
         const write = await this.database.prepare(`
           UPDATE carrera_rooms SET state = ?, host_seat = ?, guest_seat = ?, version = version + 1
-          WHERE id = ? AND version = ? AND expires_at > ${D1_NOW}
-        `).bind(updated, ...seats(state), row.id, row.version).run();
+          WHERE id = ? AND version = ? AND expires_at > ${D1_NOW} ${admissionGuard}
+        `).bind(updated, ...seats(state), row.id, row.version, ...admissionValues).run();
         if (write.meta.changes !== 1) {
           continue;
         }
