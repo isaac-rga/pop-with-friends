@@ -162,7 +162,12 @@ async function waitForBriefGhostPose(observer, runner, { action, face, croppedFr
   try {
     await move();
     await frame(runner).waitForFunction(() => Phaser.GAMES[0].paused);
-    await waitForGhost(observer, (await readScene(runner)).kid);
+    if (croppedFrame) {
+      await frame(observer).waitForFunction((name) => window.ghostTraces.ghost.some(({ pose }) =>
+        pose?.length === 5 && pose[3] === name), croppedFrame);
+    } else {
+      await waitForGhost(observer, (await readScene(runner)).kid);
+    }
   } finally {
     await frame(runner).evaluate(() => { Phaser.GAMES[0].paused = false; });
   }
