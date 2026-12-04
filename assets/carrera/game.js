@@ -22,12 +22,13 @@ function cacheGhostSilhouette(cache) {
 export function registerRaceGame(game, frame) {
   const emit = (name, detail) => frame.dispatchEvent(new CustomEvent(name, { detail }));
   let failed = false;
+  function fileFailed(key) {
+    failed = true;
+    emit("carrera:failed", key === "level" ? "map" : "asset");
+  }
   const boot = new PrinceJS.Boot(game);
   boot.preload = function () {
-    this.load.onFileError.add(() => {
-      failed = true;
-      emit("carrera:failed");
-    });
+    this.load.onFileError.addOnce(fileFailed);
     PrinceJS.Boot.prototype.preload.call(this);
   };
   boot.create = function () {
@@ -43,8 +44,14 @@ export function registerRaceGame(game, frame) {
   };
   preloader.update = function () {};
   preloader.create = function () {
-    if (failed || this.game.cache.getJSON("level")?.number !== 1) {
-      emit("carrera:failed");
+    this.load.onFileError.remove(fileFailed);
+    if (failed) {
+      return;
+    }
+    const map = this.game.cache.getJSON("level");
+    if (map?.number !== 1 || !Array.isArray(map.room) || map.room.length === 0 ||
+        !map.room.every((room) => Number.isInteger(room?.id))) {
+      emit("carrera:failed", "map");
       return;
     }
     cacheGhostSilhouette(this.game.cache);
