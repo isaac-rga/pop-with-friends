@@ -1,14 +1,14 @@
 # Carrera: Sala privada y arranque del nivel 1
 
-**Status: verificado en local; aceptación privada pendiente**
+**Status: verificado en local; aceptación en Sites pendiente**
 
-Isaac aprobó las decisiones funcionales recogidas aquí y su implementación local. El [tracker](README.md) registra el avance de cada entrega. La [aceptación privada](../../docs/agents/carrera-private-acceptance.md) conserva los requisitos y pasos de verificación del sitio.
+Isaac aprobó las decisiones funcionales recogidas aquí y su implementación local. El [tracker](README.md) registra el avance de cada entrega. La [aceptación en Sites](../../docs/agents/carrera-sites-acceptance.md) conserva los requisitos y pasos de verificación del sitio.
 
 Base examinada: `chore/matt-pocock-skills`, commit `597e2a95aded8f184ad17e23709585eb9dbf8534`. Se usa el vocabulario del [glosario](../../GLOSSARY.md) y las convenciones del [tracker local](../../docs/agents/issue-tracker.md).
 
 ## Problem Statement
 
-Dos personas ya autorizadas para acceder al sitio privado quieren encontrarse por invitación y empezar juntas el nivel 1 de PrinceJS. Actualmente cada una abre y arranca el juego individual de forma independiente: no hay Sala, presencia compartida, estado Listo ni un arranque común.
+Dos visitantes del sitio público quieren encontrarse por invitación y empezar juntas el nivel 1 de PrinceJS. Actualmente cada una abre y arranca el juego individual de forma independiente: no hay Sala, presencia compartida, estado Listo ni un arranque común.
 
 El primer corte debe comprobar ese encuentro y ese arranque antes de añadir el Ghost o las reglas de una carrera completa. El acceso al juego individual debe conservarse.
 
@@ -22,19 +22,19 @@ Antes del arranque, una recarga o desconexión cancelará la cuenta regresiva, s
 
 Después del arranque, el participante que siga conectado podrá continuar y verá **«Rival desconectado»** si pierde a su rival. No habrá recuperación de una partida en marcha. Cada Sala permitirá un solo arranque: ese enlace no servirá para correr otra vez y una nueva carrera requerirá una Sala nueva.
 
-La prueba futura se hará con dos usuarios ya autorizados en ChatGPT Sites privado, conservando la audiencia. La diferencia observable entre sus arranques deberá ser **≤500 ms**. La prueba en el sitio privado sigue pendiente.
+La prueba en ChatGPT Sites se hará con dos visitantes sin sesión iniciada en perfiles separados. La diferencia observable entre sus arranques deberá ser **≤500 ms**. La prueba alojada sigue pendiente.
 
 ## User Stories
 
-1. Como visitante autorizado, quiero entrar al flujo Carrera desde la portada para encontrar el modo sin perder el acceso al juego individual.
+1. Como visitante, quiero entrar al flujo Carrera desde la portada para encontrar el modo sin perder el acceso al juego individual.
 2. Como jugador individual, quiero conservar la entrada y el arranque actuales para seguir jugando por mi cuenta.
 3. Como anfitrión, quiero crear una Sala privada para invitar a una persona concreta.
 4. Como anfitrión, quiero obtener un enlace que pueda compartir en privado para que mi invitado llegue a mi Sala.
-5. Como invitado autorizado en el sitio, quiero entrar por ese enlace para encontrarme con el anfitrión.
+5. Como invitado, quiero entrar por ese enlace para encontrarme con el anfitrión.
 6. Como participante, quiero tener un nombre visible para distinguir a las dos personas de la Sala.
 7. Como participante, quiero usar el flujo sin registrar otra cuenta dentro del juego para no añadir un alta al encuentro.
 8. Como participante, quiero que la Sala mantenga un máximo de dos jugadores para que un tercero no ocupe una plaza adicional.
-9. Como usuario del sitio privado, quiero que la prueba conserve su audiencia para que crear una Sala no cambie quién puede acceder al sitio.
+9. Como visitante, quiero usar Carrera sin iniciar sesión en ChatGPT y compartir la invitación solo con mi acompañante.
 10. Como participante, quiero que Listo esté deshabilitado mientras carga el nivel 1 para no anunciar preparación antes de poder jugar.
 11. Como participante, quiero pulsar Listo después de cargar para expresar que estoy preparado para el arranque.
 12. Como participante, quiero que la cuenta común espere a los dos listos para no empezar solo.
@@ -65,8 +65,8 @@ Estas son decisiones funcionales acordadas y restricciones de integración, no u
 - Hay dos plazas como máximo y un nombre visible por participante. No se incorpora un tercer jugador ni una cuenta adicional dentro del juego.
 - La entrada a Carrera parte de la portada y mantiene disponible el juego individual. La ruta concreta y el diseño de controles quedan por determinar.
 - La invitación se comparte de forma privada. No se crea un directorio público de Salas.
-- ChatGPT Sites sigue privado y conserva su audiencia. La prueba usa dos usuarios que ya estén autorizados; este trabajo no concede accesos.
-- La privacidad del hosting y la pertenencia a una Sala son controles distintos. Poder abrir el sitio o escribir un nombre no demuestra por sí solo la titularidad de un asiento. El mecanismo de invitación y recuperación debe resolver esa pertenencia sin añadir registro; la variante para el sitio privado sigue abierta.
+- La portada y Carrera se sirven en el Site público sin login de ChatGPT. La prueba usa dos perfiles sin sesión iniciada.
+- Cada asiento se autoriza con su propia credencial. Los nombres y el estado de la Sala solo se devuelven a participantes. La invitación permite solicitar el segundo asiento cuando está libre.
 
 ### Preparación y arranque
 
@@ -93,7 +93,7 @@ La coordinación deberá distinguir una cuenta cancelada de una vigente y una Sa
 
 ## Testing Decisions
 
-**Estado:** las pruebas HTTP y Chromium en loopback verifican el corte local. Los criterios que requieren el entorno privado corresponden al ticket 06.
+**Estado:** las pruebas HTTP y Chromium en loopback verifican el corte local. Los criterios que requieren el Site alojado corresponden al ticket 06.
 
 ### Superficies de verificación
 
@@ -101,18 +101,18 @@ La superficie principal de aceptación es la interfaz pública del sitio, desde 
 
 Para el límite de 500 ms se necesitará evidencia adicional de los dos arranques observables. Debe fijarse qué evento significa «el nivel ya empezó y admite jugar», cómo se comparan los instantes y con qué incertidumbre, distinguiéndolos de la carga de recursos, del final visual de la cuenta o de la emisión de un mensaje de inicio. La instrumentación es evidencia de la prueba, no un cronómetro competitivo para el jugador.
 
-La prueba local controla el reloj del servidor para comprobar el límite de 60 segundos por HTTP. Chromium reproduce las recargas y cortes de conexión y observa sus efectos en la Sala. La aceptación privada repite las comprobaciones en la ruta real.
+La prueba local controla el reloj del servidor para comprobar el límite de 60 segundos por HTTP. Chromium reproduce las recargas y cortes de conexión y observa sus efectos en la Sala. La aceptación alojada repite las comprobaciones en la ruta real.
 
 ### Criterios de aceptación
 
 - [ ] La portada permite entrar a Carrera y el juego individual conserva su entrada y comportamiento de inicio.
-- [ ] Dos usuarios ya autorizados en el sitio privado pueden compartir una Sala por invitación, con nombres visibles y sin otra cuenta dentro del juego; la audiencia del sitio no cambia.
+- [ ] Dos visitantes sin sesión de ChatGPT ni cuenta del juego pueden compartir una Sala por invitación. Los nombres solo son visibles dentro de la Sala.
 - [ ] Un tercer participante no consigue otra plaza en una Sala con sus dos asientos ocupados o reservados.
 - [ ] Mientras el nivel 1 no esté cargado para un participante, su Listo no está habilitado. Una carga fallida no inicia la cuenta.
 - [ ] Un solo Listo no inicia la cuenta. Con ambos listos comienza automáticamente una cuenta común de 3 segundos sin nueva acción del anfitrión.
 - [ ] Carrera no exige otro Press to Start o pulsación intermedia y no deja jugar antes del arranque común.
 - [ ] Ambos empiezan el nivel 1 con condiciones equivalentes y mundos independientes; el informe de la prueba registra una diferencia observable ≤500 ms con el método y su incertidumbre documentados.
-- [ ] La prueba anterior se realiza en dos navegadores con dos usuarios autorizados, sobre el mismo SHA y la ruta real; registra navegador, versión y entorno, sin suponer que dos pestañas con una sola identidad equivalen a dos usuarios.
+- [ ] La prueba anterior se realiza en dos perfiles de navegador independientes, sin sesión de ChatGPT, sobre el mismo SHA y la ruta real. Registra navegador, versión y entorno.
 - [ ] Una recarga y una desconexión antes del arranque, probadas para anfitrión e invitado, quitan Listo a ambos y cancelan la cuenta si estaba en curso. Una cuenta cancelada no termina arrancando después.
 - [ ] Un regreso dentro de 60 segundos en ese navegador conserva el asiento y obliga a volver a cargar si corresponde y a marcar Listo a ambos.
 - [ ] La ausencia del invitado durante toda la ventana libera su plaza; la ausencia del anfitrión durante toda la ventana cierra la Sala. Se documenta el evento de referencia para medir la ventana y se prueban sus límites.
@@ -124,7 +124,7 @@ La prueba local controla el reloj del servidor para comprobar el límite de 60 s
 
 La [guía local](../../docs/agents/carrera-prototype.md) documenta cómo repetir las pruebas de Sala y la medición del primer paso jugable. Los límites de la reserva se prueban por HTTP con reloj controlado y el regreso dentro de la reserva se prueba en Chromium.
 
-La prueba futura deberá registrar el SHA de código, la versión del sitio privado y sus comprobaciones según la guía de integración. El umbral de ≤500 ms se verifica de nuevo en los dos navegadores de la prueba privada.
+La prueba futura deberá registrar el SHA de código, la versión del Site público y sus comprobaciones según la guía de integración. El umbral de ≤500 ms se verifica de nuevo en los dos navegadores de la prueba alojada.
 
 ## Out of Scope
 
@@ -135,8 +135,8 @@ La prueba futura deberá registrar el SHA de código, la versión del sitio priv
 - Coordinación de campaña, avance conjunto o reglas competitivas para muerte, reinicio y final del nivel.
 - Recuperación de una partida después de arrancar, revancha en la misma Sala o recuperación de asiento en otro navegador/dispositivo.
 - Tercer jugador, cuentas adicionales dentro del juego, matchmaking y listado público de Salas.
-- Cambios del gameplay individual, del roadmap, de audiencia o permisos de ChatGPT Sites, o del hosting existente.
-- Elección o contratación de servicios y despliegue al sitio privado durante la verificación local.
+- Cambios del gameplay individual, del roadmap, de la audiencia pública o los permisos de ChatGPT Sites, o del hosting existente.
+- Elección o contratación de servicios y despliegue al Site durante la verificación local.
 
 El motor tiene un reloj de campaña existente. Este corte no lo convierte en un cronómetro competitivo ni introduce reglas nuevas de tiempo, muerte o victoria.
 
@@ -154,6 +154,6 @@ Estas referencias describen el punto de partida, en el commit base indicado arri
 - **Sala y habitación:** el [glosario](../../GLOSSARY.md) distingue la Sala privada de la habitación del palacio. Los identificadores `room` del [constructor de nivel](../../src/LevelBuilder.js) corresponden al mapa; no son pertenencia multijugador. El shadow existente en Game es un personaje del nivel, no un Ghost de red.
 - **Roadmap conservado:** el [milestone 01](../../index.html#roadmap) sigue incluyendo el Ghost y una carrera de prueba completa como trabajo por construir. Este documento delimita un primer corte de Sala y arranque; no da por terminado ese milestone ni cambia el orden Carrera antes de Cooperativo.
 
-### Pendiente en el entorno privado
+### Pendiente en el entorno alojado
 
-La implementación local usa un servidor Node en memoria. Falta confirmar una ruta privada con acceso compartido a un backend y repetir allí la aceptación con dos usuarios ya autorizados. La privacidad del sitio y la pertenencia a la Sala son controles distintos. El [guion de aceptación](../../docs/agents/carrera-private-acceptance.md) especifica qué verificar, cómo medir y qué evidencia registrar.
+El prototipo Node y el Worker con D1 local verifican el flujo de Carrera. Falta aplicar las migraciones en Sites y repetir la aceptación en la URL pública con dos perfiles sin login. El [guion de aceptación](../../docs/agents/carrera-sites-acceptance.md) indica las pruebas y la evidencia requerida.

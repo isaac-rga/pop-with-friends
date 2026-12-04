@@ -4,6 +4,8 @@ import { Rooms, RoomError, randomToken } from "../shared/rooms.mjs";
 const D1_NOW = "CAST(ROUND(unixepoch('subsec') * 1000) AS INTEGER)";
 const TTL_MS = 2 * 60 * 60 * 1000;
 const ROOM_LIMIT = 128;
+const CREATION_LIMIT = 12;
+const CREATION_WINDOW_SECONDS = 60;
 const ATTEMPTS = 8;
 
 async function digest(token) {
@@ -52,17 +54,27 @@ export class D1Rooms {
     // Creation and pruning are serialized by D1. The deadline and first heartbeat use DB time.
     const initial = room.create(name);
     const state = room.state(id);
-    const [, inserted] = await this.database.batch([
+    const [, inserted, capacity] = await this.database.batch([
       this.expiredRooms(),
       this.database.prepare(`
-        INSERT INTO carrera_rooms (id, state, host_seat, expires_at)
+        INSERT INTO carrera_rooms (id, state, host_seat, expires_at, created_at)
         SELECT ?, json_set(?, '$.members[0].availableUntil',
-          ${D1_NOW} + json_extract(?, '$.members[0].availableUntil')), ?, ${D1_NOW} + ?
+          ${D1_NOW} + json_extract(?, '$.members[0].availableUntil')), ?, ${D1_NOW} + ?, ${D1_NOW}
         WHERE (SELECT count(*) FROM carrera_rooms) < ?
-      `).bind(id, JSON.stringify(state), JSON.stringify(state), initial.memberToken, TTL_MS, ROOM_LIMIT)
+          AND (SELECT count(*) FROM carrera_rooms WHERE created_at > ${D1_NOW} - ?) < ?
+      `).bind(
+        id, JSON.stringify(state), JSON.stringify(state), initial.memberToken, TTL_MS, ROOM_LIMIT,
+        CREATION_WINDOW_SECONDS * 1000, CREATION_LIMIT
+      ),
+      this.database.prepare("SELECT count(*) AS retained FROM carrera_rooms")
     ]);
     if (inserted.meta.changes !== 1) {
-      throw new RoomError(503, "rooms_full", "No se pueden crear más salas ahora.");
+      if (capacity.results[0].retained >= ROOM_LIMIT) {
+        throw new RoomError(503, "rooms_full", "No se pueden crear más salas ahora.");
+      }
+      const error = new RoomError(429, "creation_rate_limited", "Se crearon demasiadas salas. Inténtalo dentro de un minuto.");
+      error.retryAfter = CREATION_WINDOW_SECONDS;
+      throw error;
     }
     return { ...keys.expose(initial), invitation };
   }

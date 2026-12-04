@@ -3,7 +3,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { setTimeout: wait } = require("node:timers/promises");
-const { openRuntime, identity } = require("./support/sites-runtime.cjs");
+const { openRuntime } = require("./support/sites-runtime.cjs");
 
 test("two workerd Workers use shared D1 to claim seats, commit one start and prune expired rooms", { timeout: 30000 }, async (t) => {
   const { mf, db, base, close } = await openRuntime({ dual: true });
@@ -11,49 +11,58 @@ test("two workerd Workers use shared D1 to claim seats, commit one start and pru
   const a = await mf.getWorker("first");
   const b = await mf.getWorker("second");
 
-  function call(worker, user, route, { body, token, method = body ? "POST" : "GET", origin } = {}) {
+  function call(worker, route, { body, token, method = body ? "POST" : "GET", origin = new URL(base).origin } = {}) {
     return worker.fetch(base + "api/carrera/" + route, {
       method,
       headers: {
-        ...(user ? identity(user) : {}),
         ...(token ? { Authorization: "Bearer " + token } : {}),
         ...(body ? { "Content-Type": "application/json" } : {}),
-        ...(origin ? { Origin: origin } : {})
+        ...(method === "POST" && origin ? { Origin: origin } : {})
       },
       ...(body ? { body: JSON.stringify(body) } : {})
     });
   }
   const hostName = "Anfitrión de pruebas";
-  assert.equal((await call(a, null, "rooms", { body: { name: hostName } })).status, 401);
-  assert.equal((await call(a, "host", "rooms", { body: { name: hostName }, origin: "https://outside.example" })).status, 403);
-  const hostResponse = await call(a, "host", "rooms", { body: { name: hostName }, origin: new URL(base).origin });
+  assert.equal((await call(a, "rooms", { body: { name: hostName }, origin: null })).status, 403);
+  assert.equal((await call(a, "rooms", { body: { name: hostName }, origin: "https://outside.example" })).status, 403);
+  const hostResponse = await call(a, "rooms", { body: { name: hostName }, origin: new URL(base).origin });
   assert.equal(hostResponse.status, 201);
   const host = await hostResponse.json();
   const guestName = "Invitado de pruebas";
   const candidates = await Promise.all(Array.from({ length: 6 }, (_, index) =>
-    call(index % 2 ? a : b, "guest-" + index, "join", { body: { name: guestName, invitation: host.invitation } })
+    call(index % 2 ? a : b, "join", { body: { name: guestName, invitation: host.invitation } })
   ));
   assert.equal(candidates.filter((response) => response.status === 201).length, 1);
   assert.equal(candidates.filter((response) => response.status === 409).length, 5);
   const guest = await candidates.find((response) => response.status === 201).json();
-  assert.equal((await call(b, "third", "room", { token: host.invitation })).status, 401);
+  assert.equal((await call(b, "room", { token: host.invitation })).status, 401);
+  for (const attempt of [
+    call(a, "room"),
+    call(b, "room", { token: host.resumeToken }),
+    call(b, "resume", { body: { invitation: host.invitation }, token: host.memberToken }),
+    call(a, "rooms")
+  ]) {
+    const response = await attempt;
+    assert([401, 404].includes(response.status));
+    assert(!Object.hasOwn(await response.json(), "members"));
+  }
   const record = await db.prepare("SELECT * FROM carrera_rooms").first();
   for (const secret of [host.invitation, host.memberToken, host.resumeToken, guest.memberToken, guest.resumeToken]) {
     assert(!JSON.stringify(record).includes(secret));
   }
 
   const snapshot = async (worker, seat, route = "room", method = "GET") => {
-    const response = await call(worker, seat.role, route, { token: seat.memberToken, method });
+    const response = await call(worker, route, { token: seat.memberToken, method });
     assert.equal(response.status, 200);
     return response.json();
   };
   assert.deepEqual((await snapshot(b, host)).members.map(({ name }) => name), [hostName, guestName]);
-  const resumed = await call(b, "host", "resume", {
+  const resumed = await call(b, "resume", {
     body: { invitation: host.invitation }, token: host.resumeToken
   });
   assert.equal(resumed.status, 200);
   const activeHost = await resumed.json();
-  assert.equal((await call(a, "host", "room", { token: host.memberToken })).status, 401);
+  assert.equal((await call(a, "room", { token: host.memberToken })).status, 401);
   assert.equal(activeHost.resumeToken, host.resumeToken);
 
   await Promise.all([snapshot(a, activeHost, "room/loaded", "POST"), snapshot(b, guest, "room/loaded", "POST")]);
@@ -77,7 +86,7 @@ test("two workerd Workers use shared D1 to claim seats, commit one start and pru
   assert.equal((await snapshot(b, activeHost)).phase, "started");
   const started = JSON.parse(await db.prepare("SELECT state FROM carrera_rooms").first("state"));
   assert.equal(started.deadline, JSON.parse(countdown).deadline);
-  assert.equal((await call(b, "guest", "resume", {
+  assert.equal((await call(b, "resume", {
     body: { invitation: host.invitation }, token: guest.resumeToken
   })).status, 410);
   await snapshot(a, guest, "room/unavailable", "POST");
@@ -85,7 +94,7 @@ test("two workerd Workers use shared D1 to claim seats, commit one start and pru
 
   // Inject a past expiry via the test binding to verify both logical and physical TTL.
   await db.prepare("UPDATE carrera_rooms SET expires_at = 0").run();
-  assert.equal((await call(a, "host", "room", { token: activeHost.memberToken })).status, 401);
+  assert.equal((await call(a, "room", { token: activeHost.memberToken })).status, 401);
   await b.scheduled();
   assert.equal(await db.prepare("SELECT count(*) AS n FROM carrera_rooms").first("n"), 0);
 
@@ -94,4 +103,41 @@ test("two workerd Workers use shared D1 to claim seats, commit one start and pru
   assert.match(await page.text(), /Entrar a Carrera/);
   assert.equal((await b.fetch(base + "assets/maps/level1.json")).status, 200);
   assert.equal((await b.fetch(base + ".openai/hosting.json")).status, 404);
+});
+
+test("anonymous admissions share a rolling limit and never exceed the retained room cap", { timeout: 30000 }, async (t) => {
+  const { mf, db, base, close } = await openRuntime({ dual: true });
+  t.after(close);
+  const a = await mf.getWorker("first");
+  const b = await mf.getWorker("second");
+  function create(worker) {
+    return worker.fetch(base + "api/carrera/rooms", {
+      method: "POST",
+      headers: { Origin: new URL(base).origin, "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "Prueba" })
+    });
+  }
+  const replies = await Promise.all(Array.from({ length: 16 }, (_, i) => create(i % 2 ? a : b)));
+  assert.equal(replies.filter((response) => response.status === 201).length, 12);
+  const blocked = replies.filter((response) => response.status === 429);
+  assert.equal(blocked.length, 4);
+  for (const response of blocked) {
+    assert.equal(response.headers.get("retry-after"), "60");
+    assert.equal((await response.json()).code, "creation_rate_limited");
+  }
+
+  await db.prepare("UPDATE carrera_rooms SET created_at = created_at - 61000").run();
+  assert.equal((await create(b)).status, 201);
+  const existing = await db.prepare("SELECT expires_at FROM carrera_rooms LIMIT 1").first("expires_at");
+  // Seed reserved capacity without creating real credentials, then expire one row.
+  await db.prepare(`
+    WITH RECURSIVE slots(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM slots WHERE n < 115)
+    INSERT INTO carrera_rooms (id, state, expires_at) SELECT 'fixture-' || n, '{}', ? FROM slots
+  `).bind(existing).run();
+  assert.equal(await db.prepare("SELECT count(*) AS n FROM carrera_rooms").first("n"), 128);
+  assert.equal((await create(a)).status, 503);
+  await db.prepare("UPDATE carrera_rooms SET expires_at = 0 WHERE id = 'fixture-1'").run();
+  assert.equal((await create(b)).status, 201);
+  assert.equal(await db.prepare("SELECT count(*) AS n FROM carrera_rooms").first("n"), 128);
+  assert.equal(await db.prepare("SELECT count(*) AS n FROM carrera_rooms WHERE id = 'fixture-1'").first("n"), 0);
 });

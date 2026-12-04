@@ -1,7 +1,7 @@
 "use strict";
 
 const { Miniflare, Log, LogLevel } = require("miniflare");
-const { readFile } = require("node:fs/promises");
+const { readFile, readdir } = require("node:fs/promises");
 const path = require("node:path");
 
 async function openRuntime({ dual = false } = {}) {
@@ -22,8 +22,11 @@ async function openRuntime({ dual = false } = {}) {
   });
   try {
     const db = await mf.getD1Database(binding, "first");
-    const migration = await readFile(path.join(root, "drizzle/0000_carrera_rooms.sql"), "utf8");
-    await db.batch(migration.split("--> statement-breakpoint").map((part) => db.prepare(part.trim())));
+    const migrations = path.join(root, "drizzle");
+    for (const file of (await readdir(migrations)).filter((name) => name.endsWith(".sql")).sort()) {
+      const migration = await readFile(path.join(migrations, file), "utf8");
+      await db.batch(migration.split("--> statement-breakpoint").map((part) => db.prepare(part.trim())));
+    }
     const base = (await mf.ready).origin + "/";
     return { mf, db, base, close: () => mf.dispose() };
   } catch (error) {
@@ -32,5 +35,4 @@ async function openRuntime({ dual = false } = {}) {
   }
 }
 
-const identity = (name) => ({ "oai-authenticated-user-id": "fixture-" + name });
-module.exports = { openRuntime, identity };
+module.exports = { openRuntime };

@@ -9,8 +9,8 @@ const responseHeaders = {
   "Referrer-Policy": "no-referrer"
 };
 
-function json(body, status = 200) {
-  return Response.json(body, { status, headers: responseHeaders });
+function json(body, status = 200, headers) {
+  return Response.json(body, { status, headers: { ...responseHeaders, ...headers } });
 }
 
 async function readBody(request, fields) {
@@ -52,12 +52,9 @@ async function readBody(request, fields) {
 }
 
 async function api(request, url, env) {
-  // Sites' dispatch sets the visitor header. No visitor identity is stored in D1.
-  if (!request.headers.get("oai-authenticated-user-id")) {
-    throw new RoomError(401, "sign_in_required", "Inicia sesión en el sitio privado.");
-  }
   const origin = request.headers.get("origin");
-  if ((origin && origin !== url.origin) || request.headers.get("sec-fetch-site") === "cross-site") {
+  const site = request.headers.get("sec-fetch-site");
+  if (((request.method === "POST" || origin !== null) && origin !== url.origin) || site === "cross-site") {
     throw new RoomError(403, "same_origin_only", "Abre la sala desde el sitio.");
   }
   const db = env[roomsBinding];
@@ -123,7 +120,8 @@ export default {
       return serveAsset(request, url);
     } catch (error) {
       if (error instanceof RoomError) {
-        return json({ code: error.code, message: error.message }, error.status);
+        const headers = error.retryAfter ? { "Retry-After": String(error.retryAfter) } : undefined;
+        return json({ code: error.code, message: error.message }, error.status, headers);
       }
       // Never log request paths, tokens, data, or database error details.
       return json({ code: "unavailable", message: "La sala no está disponible en este momento." }, 503);

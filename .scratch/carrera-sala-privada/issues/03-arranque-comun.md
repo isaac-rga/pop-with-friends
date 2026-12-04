@@ -10,8 +10,8 @@
 - [x] Nadie juega antes de la cuenta y Carrera no exige otra pulsación para llegar al nivel. El modo individual conserva sus pantallas.
 - [x] Dos navegadores arrancan con diferencia observable ≤500 ms mediante una medición reproducible cuyo evento, referencia temporal e incertidumbre quedan documentados.
 - [x] Se comprueba el arranque observable, no solo el envío de mensajes; una orden repetida no produce otro arranque.
-- [x] El informe distingue esta prueba local de la aceptación posterior con dos usuarios autorizados en el sitio privado.
+- [x] El informe distingue esta prueba local de la aceptación posterior con dos visitantes sin login en el Site público.
 
 ## Comments
 
-Corte local implementado. El servidor autoriza un solo arranque tras 3 segundos. La suite de Chromium mide el primer paso del mundo en ambos contextos y aplica el umbral incluyendo incertidumbre. La prueba con dos usuarios en el sitio privado corresponde a 06.
+Corte local implementado. El servidor autoriza un solo arranque tras 3 segundos. La suite de Chromium mide el primer paso del mundo en ambos contextos y aplica el umbral incluyendo incertidumbre. La prueba con dos visitantes sin login en el Site público corresponde a 06.

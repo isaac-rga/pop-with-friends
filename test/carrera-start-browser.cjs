@@ -14,9 +14,8 @@ async function enter(page, url, name, button) {
 }
 
 async function pair(browser, base, check, configureGuest) {
-  const roomHeaders = (role) => useSitesWorker ? { extraHTTPHeaders: require("./support/sites-runtime.cjs").identity(role) } : {};
-  const first = await browser.newContext(roomHeaders("host"));
-  const second = await browser.newContext(roomHeaders("guest"));
+  const first = await browser.newContext();
+  const second = await browser.newContext();
   try {
     for (const context of [first, second]) {
       await context.addInitScript(() => {

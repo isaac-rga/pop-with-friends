@@ -1,6 +1,6 @@
 # Carrera en el servidor local
 
-El [tracker](../../.scratch/carrera-sala-privada/README.md) reúne la invitación, el arranque y la desconexión local verificados. La [aceptación privada](carrera-private-acceptance.md) queda pendiente del entorno compartido y de dos usuarios autorizados.
+El [tracker](../../.scratch/carrera-sala-privada/README.md) reúne la invitación, el arranque y la desconexión local verificados. La [aceptación en Sites](carrera-sites-acceptance.md) queda pendiente del entorno compartido y de dos visitantes sin sesión.
 
 ## Ejecutar sin instalar dependencias
 
@@ -70,7 +70,7 @@ Los ciclos TDD partieron de fallos observados: crear Sala (`404` antes de `201`)
 - Antes de salir a jugar, recargar o recuperar una conexión invalida cualquier cuenta en curso y ambos deben marcar Listo de nuevo. Si expira el invitado se libera su asiento. Si expira el anfitrión se cierra la Sala.
 - Después del arranque, el cliente conectado muestra Rival desconectado y el juego local sigue. El otro no puede retomar la partida ni usar la invitación para una segunda salida.
 - La recuperación exige conservar el almacenamiento del mismo perfil y origen. Bloquear o borrar localStorage elimina esa capacidad. Un segundo tab del mismo perfil que reclame la misma invitación antes de la salida toma el asiento y reemplaza la conexión anterior.
-- El proceso conserva las salas en memoria y pierde el estado al reiniciar. No se comprobó el escenario privado con dos usuarios. Consulta los [requisitos de backend y guion de aceptación](carrera-private-acceptance.md).
+- El proceso conserva las salas en memoria y pierde el estado al reiniciar. No se comprobó el escenario alojado con dos visitantes sin sesión. Consulta los [requisitos de backend y guion de aceptación](carrera-sites-acceptance.md).
 
 ## Medición local del arranque
 

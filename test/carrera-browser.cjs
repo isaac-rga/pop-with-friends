@@ -22,10 +22,9 @@ async function check(browser, basePath) {
     await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   }
   const base = runtime ? runtime.base : `http://127.0.0.1:${server.address().port}${basePath}/`;
-  const roomHeaders = (role) => useSitesWorker ? { extraHTTPHeaders: require("./support/sites-runtime.cjs").identity(role) } : {};
-  const hostContext = await browser.newContext(roomHeaders("host"));
-  const guestContext = await browser.newContext(roomHeaders("guest"));
-  const thirdContext = await browser.newContext(roomHeaders("third"));
+  const hostContext = await browser.newContext();
+  const guestContext = await browser.newContext();
+  const thirdContext = await browser.newContext();
   const errors = [];
   try {
     const host = await hostContext.newPage();

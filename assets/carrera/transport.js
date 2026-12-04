@@ -32,7 +32,7 @@ export function createRoomClient() {
       keepalive,
       signal: keepalive ? undefined : AbortSignal.timeout(1200),
       cache: "no-store",
-      credentials: "same-origin",
+      credentials: "omit",
       redirect: "error",
       headers: {
         ...(body ? { "Content-Type": "application/json" } : {}),
