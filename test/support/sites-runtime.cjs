@@ -1,6 +1,7 @@
 "use strict";
 
 const { Miniflare, Log, LogLevel } = require("miniflare");
+const { createHash, randomBytes } = require("node:crypto");
 const { readFile, readdir } = require("node:fs/promises");
 const path = require("node:path");
 
@@ -8,7 +9,7 @@ const sitesChromiumArgs = [
   "--ignore-certificate-errors" // This browser only visits the local Miniflare Worker.
 ];
 
-async function openRuntime({ dual = false, https = false } = {}) {
+async function openRuntime({ dual = false, https = false, beforeTrialMigration } = {}) {
   const root = path.resolve(__dirname, "../..");
   const output = path.join(root, "dist");
   const manifest = JSON.parse(await readFile(path.join(output, ".openai/hosting.json"), "utf8"));
@@ -27,12 +28,15 @@ async function openRuntime({ dual = false, https = false } = {}) {
   });
   try {
     const db = await mf.getD1Database(binding, "first");
+    const base = (await mf.ready).origin + "/";
     const migrations = path.join(root, "drizzle");
     for (const file of (await readdir(migrations)).filter((name) => name.endsWith(".sql")).sort()) {
+      if (file === "0002_carrera_trial_admission.sql") {
+        await beforeTrialMigration?.({ mf, db, base });
+      }
       const migration = await readFile(path.join(migrations, file), "utf8");
       await db.batch(migration.split("--> statement-breakpoint").map((part) => db.prepare(part.trim())));
     }
-    const base = (await mf.ready).origin + "/";
     function ageRaceStart(startedAtMs, elapsedMs) {
       // Advance the fixture's race age without changing the live heartbeats.
       return db.prepare(`
@@ -49,4 +53,14 @@ async function openRuntime({ dual = false, https = false } = {}) {
   }
 }
 
-module.exports = { openRuntime, sitesChromiumArgs };
+async function provisionTrial(db, expiresAt = Date.now() + 60000) {
+  const [host, guest] = Array.from({ length: 2 }, () => randomBytes(24).toString("base64url"));
+  const digest = (token) => createHash("sha256").update(token).digest("hex");
+  await db.prepare(`
+    INSERT INTO carrera_trial_admission (slot, host_invitation, guest_invitation, expires_at)
+    VALUES (1, ?, ?, ?)
+  `).bind(digest(host), digest(guest), expiresAt).run();
+  return { host, guest };
+}
+
+module.exports = { openRuntime, provisionTrial, sitesChromiumArgs };

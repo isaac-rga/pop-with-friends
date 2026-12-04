@@ -65,18 +65,29 @@ async function api(request, url, env) {
   const method = request.method;
   const route = url.pathname.slice("/api/carrera/".length);
   const token = request.headers.get("authorization")?.match(/^Bearer ([A-Za-z0-9_-]{43})$/)?.[1];
+  if (route.startsWith("trial/") && url.protocol !== "https:") {
+    throw new RoomError(403, "https_required", "Abre la sala de prueba por HTTPS.");
+  }
 
   if (method === "POST" && route === "rooms") {
     const { name } = await readBody(request, ["name"]);
     return json(await rooms.create(name), 201);
   }
+  if (method === "POST" && route === "trial/host") {
+    const { name, invitation } = await readBody(request, ["name", "invitation"]);
+    return json(await rooms.create(name, invitation), 201);
+  }
   if (method === "POST" && route === "join") {
     const { name, invitation } = await readBody(request, ["name", "invitation"]);
     return json(await rooms.join(invitation, name), 201);
   }
+  if (method === "POST" && route === "trial/guest") {
+    const { name, invitation } = await readBody(request, ["name", "invitation"]);
+    return json(await rooms.joinTrial(invitation, name), 201);
+  }
   const action = method === "GET" && route === "room/result" ? "result" :
     /^room\/(loaded|ready|unavailable|finish|ghost)$/.exec(route)?.[1];
-  if ((method === "POST" && (route === "resume" || action)) ||
+  if ((method === "POST" && (route === "resume" || route === "trial/resume" || action)) ||
       (method === "GET" && (route === "room" || action === "result"))) {
     if (!token) {
       throw new RoomError(401, "not_a_member", "No tienes un asiento en esta sala.");
@@ -84,6 +95,9 @@ async function api(request, url, env) {
     if (route === "resume") {
       const { invitation } = await readBody(request, ["invitation"]);
       return json(await rooms.resume(invitation, token));
+    }
+    if (route === "trial/resume") {
+      return json(await rooms.resume(undefined, token));
     }
     if (action === "ghost") {
       const details = await readBody(request, ["raceId", "sample"]);

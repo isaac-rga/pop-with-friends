@@ -78,12 +78,13 @@ export class Rooms {
     return this.invitations.get(invitation);
   }
 
-  create(name, { interpolateGhost = false } = {}) {
+  create(name, { interpolateGhost = false, trialRoom = false } = {}) {
     name = displayName(name);
     const invitation = this.token(24);
     const room = {
       members: [], deadline: null, started: false, cancelled: false, revision: 0, closed: false,
-      ...(interpolateGhost ? { interpolateGhost: true } : {})
+      ...(interpolateGhost ? { interpolateGhost: true } : {}),
+      ...(trialRoom ? { trialRoom: true } : {})
     };
     this.invitations.set(invitation, room);
     return { invitation, ...this.addSeat(room, "host", name) };
@@ -251,6 +252,7 @@ export class Rooms {
     return {
       phase: started ? "started" : deadline !== null ? "countdown" : "waiting",
       ...(room.interpolateGhost ? { interpolateGhost: true } : {}),
+      ...(room.trialRoom ? { trialRoom: true } : {}),
       ...(deadline !== null && !started ? { remainingMs: deadline - now } : {}),
       ...(started ? { raceId: room.raceId, startedAtMs: deadline, elapsedMs: now - deadline, result: raceResult(room) } : {}),
       ...(room.timedOut ? { timedOut: true } : {}),

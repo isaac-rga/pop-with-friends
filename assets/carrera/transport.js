@@ -1,14 +1,15 @@
-export function createRoomClient() {
+export function createRoomClient({ trialRoom = false } = {}) {
   const base = new URL("api/carrera/", window.location.href);
   let memberToken;
 
   function recoveryKey(invitation) {
-    return "pop-carrera-resume:" + invitation;
+    return trialRoom ? "pop-carrera-trial-resume" : "pop-carrera-resume:" + invitation;
   }
 
   function recoveryToken(invitation) {
     try {
-      return window.localStorage.getItem(recoveryKey(invitation));
+      const storage = trialRoom ? window.sessionStorage : window.localStorage;
+      return storage.getItem(recoveryKey(invitation));
     } catch {
       return null;
     }
@@ -16,10 +17,11 @@ export function createRoomClient() {
 
   function remember(invitation, token) {
     try {
+      const storage = trialRoom ? window.sessionStorage : window.localStorage;
       if (token) {
-        window.localStorage.setItem(recoveryKey(invitation), token);
+        storage.setItem(recoveryKey(invitation), token);
       } else {
-        window.localStorage.removeItem(recoveryKey(invitation));
+        storage.removeItem(recoveryKey(invitation));
       }
     } catch {
       // The room still works if the browser blocks storage. Reload cannot restore the seat.
@@ -72,14 +74,19 @@ export function createRoomClient() {
       const result = await request("join", { method: "POST", body: { invitation, name } });
       return connect(invitation, result);
     },
+    async joinTrial(role, invitation, name) {
+      const result = await request(`trial/${role}`, { method: "POST", body: { invitation, name } });
+      return connect(null, result);
+    },
     async resume(invitation) {
       try {
-        const result = await request("resume", {
-          method: "POST", body: { invitation }, token: recoveryToken(invitation)
+        const result = await request(trialRoom ? "trial/resume" : "resume", {
+          method: "POST", body: trialRoom ? undefined : { invitation }, token: recoveryToken(invitation)
         });
         return connect(invitation, result);
       } catch (error) {
-        if (["seat_unavailable", "room_closed", "already_started", "invalid_invitation"].includes(error.code)) {
+        if (["seat_unavailable", "room_closed", "already_started", "invalid_invitation"].includes(error.code) ||
+            (trialRoom && error.code === "not_a_member")) {
           remember(invitation, null);
         }
         throw error;

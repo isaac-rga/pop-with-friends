@@ -14,6 +14,7 @@ const useSitesWorker = process.argv.includes("--sites-worker");
 const sitesRuntime = useSitesWorker ? require("./support/sites-runtime.cjs") : null;
 const useHosted = process.argv.includes("--hosted");
 const ghostOnly = process.argv.includes("--ghost");
+const trialAdmissionOnly = process.argv.includes("--trial-admission");
 const hostName = "Anfitrión de prueba";
 const guestName = "Invitado de prueba";
 
@@ -110,6 +111,61 @@ const ready = (page) => page.getByRole("button", { name: "Listo", exact: true })
 
 async function waitReady(page) {
   await page.locator("#ready:enabled").waitFor();
+}
+
+async function checkTrialAdmission(browser, runtime) {
+  const { base, db } = runtime;
+  const invitations = await sitesRuntime.provisionTrial(db);
+  const contexts = await Promise.all([0, 1].map(() => browser.newContext({ ignoreHTTPSErrors: true })));
+  const [host, guest] = await Promise.all(contexts.map((context) => context.newPage()));
+  const map = "**/assets/maps/level1.json";
+  const requests = [];
+  try {
+    for (const [page, role, name] of [[host, "host", hostName], [guest, "guest", guestName]]) {
+      page.on("request", (request) => {
+        const url = request.url();
+        requests.push({
+          route: new URL(url).pathname,
+          containedInvitation: Object.values(invitations).some((token) => url.includes(token))
+        });
+      });
+      await page.route(map, (route) => route.abort());
+      await page.goto(base + "carrera.html#trial=" + role + "." + invitations[role]);
+      await page.getByRole("heading", { name: "Sala de prueba" }).waitFor({ timeout: 5000 });
+      assert(page.url() === base + "carrera.html");
+      await page.getByLabel("Tu nombre").fill(name);
+      await page.locator("#submit").click();
+      await page.getByRole("list", { name: "Jugadores" }).getByText(name, { exact: true }).waitFor({ timeout: 5000 });
+      await page.getByRole("button", { name: "Reintentar carga" }).waitFor();
+      assert(await ready(page).isDisabled());
+      assert(await page.locator("#invitation-panel").isHidden());
+      assert(await page.locator("#ghost-transport-mode").isVisible());
+      assert.equal(await page.locator("#ghost-transport-mode").textContent(), "HTTPS");
+      assert(await page.locator("#direct-consent").isHidden());
+      await page.unroute(map);
+      await page.getByRole("button", { name: "Reintentar carga" }).click();
+      await waitReady(page);
+    }
+    for (const page of [host, guest]) {
+      await page.reload();
+      await waitReady(page);
+      const roster = page.getByRole("list", { name: "Jugadores" });
+      assert.equal(await roster.getByRole("listitem").count(), 2);
+      assert(await roster.getByText(hostName, { exact: true }).isVisible());
+      assert(await roster.getByText(guestName, { exact: true }).isVisible());
+    }
+    await Promise.all([ready(host).click(), ready(guest).click()]);
+    await Promise.all([host, guest].map((page) => page.getByText("Nivel 1 en marcha", { exact: true }).waitFor()));
+    assert(requests.every(({ containedInvitation }) => !containedInvitation));
+    assert(!requests.some(({ route }) => route.startsWith("/api/carrera/room/direct/")));
+    for (const role of ["host", "guest"]) {
+      assert.equal(requests.filter(({ route }) => route === "/api/carrera/trial/" + role).length, 1);
+    }
+    console.log(JSON.stringify({ check: "trial-admission", contexts: 2, transport: "HTTPS",
+      bothRolesRetriedLoad: true, bothRolesReloaded: true, bothRolesPlaying: true }));
+  } finally {
+    await Promise.all(contexts.map((context) => context.close()));
+  }
 }
 
 async function checkSlowHostPreload(browser, base) {
@@ -1207,6 +1263,13 @@ async function run() {
       }
       const base = runtime ? runtime.base : `http://127.0.0.1:${server.address().port}${basePath}/`;
       try {
+        if (runtime && !ghostOnly) {
+          await checkTrialAdmission(browser, runtime);
+        }
+        if (trialAdmissionOnly) {
+          assert(runtime, "Trial admission needs the local Sites Worker");
+          return;
+        }
         if (!ghostOnly) {
           await checkHostPreloadFailure(browser, base, "**/jugar.html",
             { status: 503, contentType: "text/html", body: "<p>Servicio no disponible</p>" },
