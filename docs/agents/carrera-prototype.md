@@ -58,7 +58,7 @@ Rutas relativas al prefijo configurado, sin CORS:
 | `GET api/carrera/room/result` | Credencial de conexión | Consulta el Resultado en curso o definitivo sin renovar la disponibilidad. |
 | `POST api/carrera/invitations/<invitación>/resume` | Credencial de recuperación | Reclama el asiento previo al arranque y reemplaza la conexión anterior. |
 
-Una invitación desconocida da `404`, la Sala llena `409`, un no miembro `401` y un nombre o rol enviado por el cliente no válido `400`. El servidor limita el cuerpo JSON a 2048 bytes, rechaza formatos distintos y orígenes ajenos, y no cachea las respuestas. Los asientos pueden acreditar carga, marcar Listo y retirar disponibilidad. Una Sala ya iniciada o cerrada responde con `410` al intentar entrar o recuperar. La Sala toma una sola decisión de arranque.
+Una invitación desconocida da `404`, la Sala llena `409`, un no miembro `401` y un nombre o rol enviado por el cliente no válido `400`. Las rutas de esta tabla admiten hasta 2048 bytes de JSON. El servidor rechaza formatos distintos y orígenes ajenos, y no cachea las respuestas. Los asientos pueden acreditar carga, marcar Listo y retirar disponibilidad. Una Sala ya iniciada o cerrada responde con `410` al intentar entrar o recuperar. La Sala toma una sola decisión de arranque.
 
 ## Verificar
 

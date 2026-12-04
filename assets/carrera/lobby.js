@@ -5,7 +5,12 @@ import { RACE_LIMIT_MS, RACE_SIGNAL_MS, formatRaceTime, roundMarkToTenths } from
 const client = createRoomClient();
 const element = (id) => document.getElementById(id);
 const roleNames = { host: "Anfitrión", guest: "Invitado" };
-const ghostModes = { https: "HTTPS", connecting: "Conectando por WebRTC", direct: "WebRTC directo", fallback: "HTTPS de respaldo" };
+const ghostModes = {
+  connecting: "Conectando por WebRTC",
+  direct: "WebRTC directo",
+  waitingPose: "Canal WebRTC abierto, sin pose visible",
+  fallback: "HTTPS de respaldo"
+};
 const directConsent = element("direct-consent");
 let consentConnection = 0;
 let consentRevision = 0;

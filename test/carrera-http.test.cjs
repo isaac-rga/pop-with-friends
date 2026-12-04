@@ -73,6 +73,17 @@ test("enabling the local trial designates only the first Sala for both seats", a
       assert.equal((await response.json()).interpolateGhost, host.room.interpolateGhost);
     }
   }
+  function consent(host, requestOrigin = origin) {
+    return fetch(base + "/room/direct/consent", {
+      method: "POST",
+      headers: {
+        Origin: requestOrigin, Authorization: "Bearer " + host.memberToken, "Content-Type": "application/json"
+      },
+      body: JSON.stringify({ accepted: true, revision: 1 })
+    });
+  }
+  assert.equal((await consent(ordinary)).status, 404);
+  assert.equal((await consent(designated, "https://outside.example")).status, 403);
 });
 
 test("simultaneous guests cannot claim a third seat", async (t) => {
@@ -224,10 +235,14 @@ async function startRace({ host, guest, advance }) {
   assert.equal((await host()).body.phase, "started");
 }
 
+function consentSequence() {
+  let revision = 0;
+  return (seat, accepted = true) => seat("direct/consent", 0, { accepted, revision: ++revision });
+}
+
 test("only the two current seats of the test Sala can consent to direct Ghost", async (t) => {
   const ordinary = await racePair(t);
-  let revision = 0;
-  const consent = (seat, accepted = true) => seat("direct/consent", 0, { accepted, revision: ++revision });
+  const consent = consentSequence();
   assert.equal((await consent(ordinary.host)).status, 404);
 
   const pair = await racePair(t, { ghostTestRoom: true });
@@ -259,8 +274,7 @@ const dataSdp = [
 async function directPair(t) {
   const pair = await racePair(t, { ghostTestRoom: true });
   const { host, guest } = pair;
-  let revision = 0;
-  const consent = (seat, accepted = true) => seat("direct/consent", 0, { accepted, revision: ++revision });
+  const consent = consentSequence();
   await consent(host);
   await consent(guest);
   await startRace(pair);
@@ -329,6 +343,14 @@ test("the offer expires independently of the race and closing clears the remote 
   assert.equal((await third.signal(third.host, "poll")).status, 200);
   third.advance(1);
   assert.deepEqual((await third.signal(third.host, "poll")).body, { closed: true });
+});
+
+test("the authoritative Marca clears signaling before the rival receives any pending description", async (t) => {
+  const { host, guest, signal } = await directPair(t);
+  assert.equal((await signal(host, "offer", { sdp: dataSdp })).status, 200);
+  assert.equal((await host("finish", 0, { markMs: 0 })).status, 200);
+  assert.deepEqual((await signal(guest, "poll")).body, { closed: true });
+  assert.equal((await guest("result")).body.result.members.find(({ role }) => role === "host").outcome, "finished");
 });
 
 test("the mailbox rate limit allows revocation and signaling never renews availability", async (t) => {

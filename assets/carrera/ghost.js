@@ -217,8 +217,8 @@ export function createGhostExchange(frame, request, indicator, onIntermittent, t
               const now = performance.now();
               const pose = !stopped && localPresence?.alive
                 ? timeline.poseAt(now - latestRoomStart, now, localRoom, canTraverse) : null;
-              if (pose && timeline.usingDirect) {
-                showTransport("direct");
+              if (!stopped && timeline.usingDirect) {
+                showTransport(pose ? "direct" : "waitingPose");
               }
               return pose;
             }

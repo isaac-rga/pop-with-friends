@@ -63,6 +63,11 @@ test("two Workers share seat claims, starts, finish marks and expiration in D1",
   assert.equal(resumed.status, 200);
   const activeHost = await resumed.json();
   assert.equal((await call(a, "room", { token: host.memberToken })).status, 401);
+  assert.equal(activeHost.room.directGhost, undefined);
+  const direct = await call(b, "room/direct/consent", {
+    token: activeHost.memberToken, body: { accepted: true, revision: 1 }
+  });
+  assert.equal(direct.status, 404);
   assert.equal(activeHost.resumeToken, host.resumeToken);
   const earlyMark = await call(a, "room/unavailable", { body: { markMs: 350 }, token: activeHost.memberToken });
   assert.equal(earlyMark.status, 409);
