@@ -1,4 +1,5 @@
 export const RACE_SIGNAL_MS = 2000;
+export const GHOST_FRESH_MS = 2000;
 export const RACE_LIMIT_MS = 10 * 60 * 1000;
 
 export function roundMarkToTenths(ms) {

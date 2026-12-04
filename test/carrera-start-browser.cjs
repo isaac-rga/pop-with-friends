@@ -6,8 +6,10 @@ const { performance } = require("node:perf_hooks");
 const { setTimeout: wait } = require("node:timers/promises");
 const { createPrototypeServer } = require("../prototype/server.cjs");
 const { dieAtFirstGuard, spawnAtLevelOneExit, climbLevelOneExit } = require("./support/prince-level-one.cjs");
+const { checkGhost, checkRoomsAndStaleGhost, spawnInRoom20 } = require("./support/carrera-ghost.cjs");
 const useSitesWorker = process.argv.includes("--sites-worker");
 const useHosted = process.argv.includes("--hosted");
+const ghostOnly = process.argv.includes("--ghost");
 const hostName = "Anfitrión de prueba";
 const guestName = "Invitado de prueba";
 
@@ -192,7 +194,7 @@ function watchForRaceExitRequests(page) {
   const requests = [];
   page.on("request", (request) => {
     const { pathname } = new URL(request.url());
-    if ((request.method() === "POST" && pathname.includes("/api/carrera/")) ||
+    if ((request.method() === "POST" && pathname.includes("/api/carrera/") && !pathname.endsWith("/room/ghost")) ||
         pathname.endsWith("/assets/maps/level2.json")) {
       requests.push(pathname);
     }
@@ -979,6 +981,17 @@ async function run() {
       }
       const base = runtime ? runtime.base : `http://127.0.0.1:${server.address().port}${basePath}/`;
       try {
+        await pair(browser, base, async (host, guest) => {
+          await startRace(host, guest);
+          await checkGhost(host, guest);
+        });
+        await pair(browser, base, async (host, guest) => {
+          await startRace(host, guest);
+          await checkRoomsAndStaleGhost(host, guest, guestName, hostName);
+        }, { configureHost: (page) => spawnInRoom20(page, 18), configureGuest: (page) => spawnInRoom20(page, 17) });
+        if (ghostOnly) {
+          continue;
+        }
         if (runtime) {
           await pair(browser, base, (host, guest) => checkRaceLimitWithoutReplies(host, guest, runtime.ageRaceStart),
             { configureHost: (page) => page.clock.install() });

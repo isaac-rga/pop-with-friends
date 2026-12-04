@@ -1,6 +1,7 @@
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { posix } from "node:path";
 import { gzipSync } from "node:zlib";
+import { GHOST_FRAMES, GHOST_ROOMS } from "../shared/level-one-art.mjs";
 
 const root = new URL("../", import.meta.url);
 const localTemplate = new URL("sites/hosting.example.json", root);
@@ -75,7 +76,12 @@ async function source(file, imports = []) {
 const worker = [
   // workerd interprets named exports as entry points and rejects scalar constants.
   (await source("assets/carrera/race-time.mjs")).replace(/^export (?=const )/gm, ""),
-  await source("shared/rooms.mjs", ['import { RACE_LIMIT_MS, RACE_SIGNAL_MS, roundMarkToTenths } from "../assets/carrera/race-time.mjs";']),
+  `const GHOST_FRAMES = new Set(${JSON.stringify([...GHOST_FRAMES])});`,
+  `const GHOST_ROOMS = new Set(${JSON.stringify([...GHOST_ROOMS])});`,
+  await source("shared/rooms.mjs", [
+    'import { GHOST_FRESH_MS, RACE_LIMIT_MS, RACE_SIGNAL_MS, roundMarkToTenths } from "../assets/carrera/race-time.mjs";',
+    'import { GHOST_FRAMES, GHOST_ROOMS } from "./level-one-art.mjs";'
+  ]),
   await source("sites/d1-rooms.mjs", ['import { Rooms, RoomError, randomToken } from "../shared/rooms.mjs";']),
   `const roomsBinding = ${JSON.stringify(manifest.d1)};`,
   `const assets = ${JSON.stringify(assets)};`,

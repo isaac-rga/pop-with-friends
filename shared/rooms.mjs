@@ -1,4 +1,5 @@
-import { RACE_LIMIT_MS, RACE_SIGNAL_MS, roundMarkToTenths } from "../assets/carrera/race-time.mjs";
+import { GHOST_FRESH_MS, RACE_LIMIT_MS, RACE_SIGNAL_MS, roundMarkToTenths } from "../assets/carrera/race-time.mjs";
+import { GHOST_FRAMES, GHOST_ROOMS } from "./level-one-art.mjs";
 
 export class RoomError extends Error {
   constructor(status, code, message) {
@@ -19,6 +20,32 @@ const COUNTDOWN_MS = 3000;
 const AVAILABILITY_MS = 1500;
 const RACE_AVAILABILITY_MS = 15000;
 const RESERVATION_MS = 60000;
+const GHOST_CLOCK_TOLERANCE_MS = 250;
+
+function validGhostSample(sample) {
+  const positiveInteger = (value) => Number.isSafeInteger(value) && value > 0;
+  if (!sample || Object.keys(sample).length !== 4 ||
+    !positiveInteger(sample.sequence) || !positiveInteger(sample.life) ||
+    !Number.isFinite(sample.observedMs) || sample.observedMs < 0) {
+    return false;
+  }
+  const { pose } = sample;
+  if (pose === null) {
+    return true;
+  }
+  if (!pose || Object.keys(pose).length !== (Object.hasOwn(pose, "crop") ? 6 : 5)) {
+    return false;
+  }
+  const { crop } = pose;
+  const validCrop = crop === undefined || (Array.isArray(crop) && crop.length === 4 && crop[0] === 0 &&
+    (crop[1] === 3 || crop[1] === 7) &&
+    crop.slice(2).every((size) => Number.isFinite(size) && size > 0 && size <= 128));
+  return validCrop && GHOST_ROOMS.has(pose.room) &&
+    Number.isFinite(pose.x) && pose.x >= -320 && pose.x <= 640 &&
+    Number.isFinite(pose.y) && pose.y >= -189 && pose.y <= 378 &&
+    (pose.face === -1 || pose.face === 1) &&
+    GHOST_FRAMES.has(pose.frame);
+}
 
 function lastContactAt(availableUntil) {
   // The stored timestamp includes the pre-start allowance, even during a race.
@@ -139,7 +166,7 @@ export class Rooms {
     return this.connect(room, member, now);
   }
 
-  snapshot(memberToken, action, { revision, markMs } = {}) {
+  snapshot(memberToken, action, { revision, markMs, raceId, sample } = {}) {
     const seat = this.seats.get(memberToken);
     if (!seat) {
       throw new RoomError(401, "not_a_member", "No tienes un asiento en esta sala.");
@@ -152,6 +179,9 @@ export class Rooms {
     }
     if (!room.members.includes(member)) {
       throw new RoomError(401, "not_a_member", "La reserva de tu asiento venció.");
+    }
+    if (action === "ghost") {
+      return this.exchangeGhost(room, member, now, raceId, sample);
     }
     if (action === "result") {
       if (!room.started) {
@@ -198,12 +228,45 @@ export class Rooms {
     return this.view(room, now);
   }
 
+  exchangeGhost(room, member, now, raceId, sample) {
+    if (!room.started || raceId !== room.raceId) {
+      throw new RoomError(409, "wrong_race", "La muestra no corresponde a esta carrera.");
+    }
+    if (!member.connected || room.timedOut || member.markMs !== undefined) {
+      throw new RoomError(410, "ghost_unavailable", "Tu intento ya terminó.");
+    }
+    const elapsed = now - room.deadline;
+    if (sample !== null) {
+      if (!validGhostSample(sample)) {
+        throw new RoomError(400, "invalid_pose", "La muestra visual no es válida.");
+      }
+      const previous = member.ghost;
+      const continuesLife = previous?.life === sample.life && (previous.pose !== null || sample.pose === null);
+      if (elapsed >= 0 && sample.observedMs <= elapsed + GHOST_CLOCK_TOLERANCE_MS &&
+        elapsed - sample.observedMs < GHOST_FRESH_MS &&
+        (!previous || (sample.sequence > previous.sequence && (sample.life > previous.life || continuesLife) &&
+          sample.observedMs >= previous.observedMs))) {
+        member.ghost = { ...sample, observedMs: Math.min(sample.observedMs, elapsed) };
+      }
+    }
+
+    const rival = room.members.find((seat) => seat !== member);
+    const observation = rival?.ghost;
+    if (observation && rival.connected && rival.markMs === undefined) {
+      const ageMs = elapsed - observation.observedMs;
+      if (ageMs >= 0 && ageMs < GHOST_FRESH_MS) {
+        return { raceId, elapsedMs: elapsed, sample: { ...observation, ageMs } };
+      }
+    }
+    return { raceId, elapsedMs: elapsed };
+  }
+
   view(room, now) {
     const { deadline, started, cancelled, revision } = room;
     return {
       phase: started ? "started" : deadline !== null ? "countdown" : "waiting",
       ...(deadline !== null && !started ? { remainingMs: deadline - now } : {}),
-      ...(started ? { startedAtMs: deadline, elapsedMs: now - deadline, result: raceResult(room) } : {}),
+      ...(started ? { raceId: room.raceId, startedAtMs: deadline, elapsedMs: now - deadline, result: raceResult(room) } : {}),
       ...(room.timedOut ? { timedOut: true } : {}),
       ...(revision ? { revision } : {}),
       ...(cancelled ? { cancelled } : {}),
@@ -256,6 +319,7 @@ export class Rooms {
       }
     }
     if (room.started) {
+      room.raceId ??= randomToken(16);
       const raceEndsAt = room.deadline + RACE_LIMIT_MS;
       this.expireConnections(room, now, raceEndsAt);
       if (now >= raceEndsAt && room.members.some((member) => member.connected && member.markMs === undefined)) {

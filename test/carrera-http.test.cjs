@@ -201,6 +201,90 @@ async function startRace({ host, guest, advance }) {
   assert.equal((await host()).body.phase, "started");
 }
 
+test("only the racing seats exchange the rival's observed pose while it is fresh", async (t) => {
+  const pair = await racePair(t);
+  const { host, guest, advance, member } = pair;
+  await startRace(pair);
+  const { raceId } = (await host()).body;
+  const watch = () => host("ghost", 0, { raceId, sample: null });
+  const pose = { room: 1, x: 104, y: 61, face: -1, frame: "kid-16" };
+  const sample = { sequence: 1, life: 1, observedMs: 0, pose };
+  assert.equal((await member()("ghost", 0, { raceId, sample })).status, 401);
+  assert.equal((await watch()).body.sample, undefined);
+  assert.equal((await guest("ghost", 0, { raceId, sample })).status, 200);
+  assert.equal((await guest("ghost", 0, { raceId, sample: null })).body.sample, undefined);
+  assert.deepEqual((await watch()).body.sample, { ...sample, ageMs: 0 });
+  assert.equal((await host("result")).body.sample, undefined);
+
+  advance(1999);
+  assert.equal((await guest("ghost", 0, { raceId, sample })).status, 200);
+  assert.deepEqual((await watch()).body.sample, { ...sample, ageMs: 1999 });
+  advance(1);
+  await guest(); // The session is available even though the pose has expired.
+  assert.equal((await watch()).body.sample, undefined);
+  assert.equal((await host("result")).body.result.outcome, "pending");
+});
+
+test("a delayed pose cannot replay an old Habitación or revive a previous life", async (t) => {
+  const pair = await racePair(t);
+  const { host, guest, advance } = pair;
+  await startRace(pair);
+  const { raceId } = (await host()).body;
+  const watch = async () => (await host("ghost", 0, { raceId, sample: null })).body.sample;
+  const pose = { room: 5, x: 280, y: 61, frame: "kid-16", face: -1 };
+  const sequence = (sequence, observedMs, life, pose) => ({ sequence, observedMs, life, pose });
+  const publish = (sample) => guest("ghost", 0, { raceId, sample });
+  const another = await racePair(t);
+  await startRace(another);
+  const { raceId: otherId } = (await another.host()).body;
+  assert.equal((await guest("ghost", 0, { raceId: otherId, sample: sequence(1, 0, 1, pose) })).status, 409);
+  assert.equal(await watch(), undefined);
+  assert.equal((await publish(sequence(1, 0, 1, { ...pose, frame: "guard-12" }))).status, 400);
+  assert.equal((await publish(sequence(1, 0, 1, { ...pose, frame: "kid-999" }))).status, 400);
+  assert.equal((await publish(sequence(1, 0, 1, { ...pose, room: 13 }))).status, 400);
+  assert.equal((await publish(sequence(1, 0, 1, { ...pose, crop: [0, 7, 1000, 40] }))).status, 400);
+
+  advance(2100);
+  await publish(sequence(3, 2100, 1, pose));
+  await publish(sequence(2, 2100, 1, { ...pose, room: 1 }));
+  await publish(sequence(4, 100, 1, { ...pose, room: 1 }));
+  await publish(sequence(5, 2500, 1, { ...pose, room: 1 }));
+  assert.deepEqual((await watch()).pose, pose);
+
+  advance(80);
+  await publish(sequence(6, 2180, 1, null)); // Vida 1 terminada.
+  await publish(sequence(7, 2180, 1, pose));
+  assert.equal((await watch()).pose, null);
+  advance(80);
+  const restartedPose = { ...pose, x: 15, room: 1, frame: "kid-15", face: 1 };
+  await publish(sequence(8, 2260, 2, restartedPose));
+  await publish(sequence(9, 2260, 1, pose));
+  assert.deepEqual((await watch()).pose, restartedPose);
+  const cropped = { ...restartedPose, frame: "kid-78", crop: [0, 7, 24, 40] };
+  await publish(sequence(10, 2260, 2, cropped));
+  assert.deepEqual((await watch()).pose, cropped);
+  advance(-1);
+  assert.equal(await watch(), undefined, "a backward authority clock must not make a sample younger");
+  advance(1);
+  assert.equal((await guest("finish", 0, { markMs: 2500 })).status, 200);
+  assert.equal((await publish(sequence(11, 2260, 2, pose))).status, 410);
+  assert.equal(await watch(), undefined);
+});
+
+test("exchanging Ghost samples cannot extend the session deadline", async (t) => {
+  const pair = await racePair(t);
+  const { host, guest, advance } = pair;
+  await startRace(pair);
+  const { raceId } = (await host()).body;
+  for (const observedMs of [5000, 10000, 14999, 15000]) {
+    advance(observedMs - ((await host()).body.elapsedMs ?? 0));
+    const sample = { sequence: observedMs, life: 1, observedMs, pose: { room: 1, x: 104, y: 61, face: -1, frame: "kid-16" } };
+    assert.equal((await guest("ghost", 0, { raceId, sample })).status, observedMs === 15000 ? 410 : 200);
+  }
+  const { body } = await host("result");
+  assert.equal(body.result.members.find((seat) => seat.role === "guest").outcome, "unfinished");
+});
+
 test("both Listo schedule one full three-second countdown and never start twice", async (t) => {
   const { host, guest, advance } = await racePair(t);
   const scheduled = await bothReady(host, guest);

@@ -98,6 +98,9 @@ export function createRoomClient() {
     snapshot() {
       return request("room");
     },
+    exchangeGhost(raceId, sample) {
+      return request("room/ghost", { method: "POST", body: { raceId, sample } });
+    },
     result() {
       return request("room/result");
     }

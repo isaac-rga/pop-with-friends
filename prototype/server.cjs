@@ -110,7 +110,7 @@ function createPrototypeServer({ basePath = "", now = () => performance.now() } 
         throw new RoomError(404, "not_found", "Ruta no disponible.");
       }
       const pathname = url.pathname.slice(basePath.length);
-      const action = pathname.match(/^\/api\/carrera\/room\/(loaded|ready|unavailable|finish)$/)?.[1];
+      const action = pathname.match(/^\/api\/carrera\/room\/(loaded|ready|unavailable|finish|ghost)$/)?.[1];
       const invitation = pathname.match(/^\/api\/carrera\/invitations\/([^/]+)\/(join|resume)$/);
       const token = request.headers.authorization?.match(/^Bearer ([A-Za-z0-9_-]+)$/)?.[1];
       if (request.method === "POST" && (pathname === "/api/carrera/rooms" || invitation?.[2] === "join")) {
@@ -129,7 +129,10 @@ function createPrototypeServer({ basePath = "", now = () => performance.now() } 
         json(response, 200, rooms.snapshot(token, "result"));
       } else if ((request.method === "GET" && pathname === "/api/carrera/room") ||
           (request.method === "POST" && action)) {
-        if (action === "finish" || (action === "unavailable" && request.headers["content-type"] !== undefined)) {
+        if (action === "ghost") {
+          const details = await readFields(request, ["raceId", "sample"]);
+          json(response, 200, rooms.snapshot(token, action, details));
+        } else if (action === "finish" || (action === "unavailable" && request.headers["content-type"] !== undefined)) {
           const { markMs } = await readFields(request, ["markMs"]);
           json(response, 200, rooms.snapshot(token, action, { markMs }));
         } else {

@@ -1,4 +1,5 @@
 import { createRoomClient } from "./transport.js";
+import { createGhostExchange } from "./ghost.js";
 import { RACE_LIMIT_MS, RACE_SIGNAL_MS, formatRaceTime, roundMarkToTenths } from "./race-time.mjs";
 
 const client = createRoomClient();
@@ -8,8 +9,11 @@ let invitation = new URLSearchParams(window.location.hash.slice(1)).get("invitat
 let lastSnapshot;
 let timer;
 let signalTimer;
+let sessionIntermittent = false;
+let visualIntermittent = false;
 let raceLimitTimer;
 let frame;
+let ghost;
 let role;
 let prepared = false;
 let failed = false;
@@ -87,6 +91,7 @@ function finishRace() {
     return;
   }
   markMs = sampleElapsedMs(performance.now());
+  ghost.stop();
   element("race-time").hidden = true;
   showOwnMark(roundMarkToTenths(markMs));
   showMarkStatus();
@@ -100,6 +105,7 @@ function finishRace() {
 function stopRace() {
   element("race-time").hidden = true;
   frame.inert = true;
+  ghost.stop();
   frame.dispatchEvent(new CustomEvent("carrera:stop"));
 }
 
@@ -126,22 +132,29 @@ function watchRaceLimit(elapsedMs) {
   }, Math.max(0, RACE_LIMIT_MS - elapsedMs));
 }
 
+function paintRaceSignal() {
+  element("race-connection").hidden = !(sessionIntermittent || visualIntermittent);
+}
+
 function watchRaceSignal(room) {
   window.clearTimeout(signalTimer);
-  const signal = element("race-connection");
-  if (room.result?.outcome !== "pending") {
-    signal.hidden = true;
-    return;
-  }
   const rival = room.members.find((member) => member.role !== role);
-  signal.hidden = !rival.intermittent;
-  // A request can time out or never get a reply. Check silence independently of polling.
-  signalTimer = window.setTimeout(() => { signal.hidden = false; }, RACE_SIGNAL_MS);
+  const running = room.result?.outcome === "pending";
+  sessionIntermittent = running && Boolean(rival.intermittent);
+  paintRaceSignal();
+  if (running) {
+    // Check session silence independently from visual samples and pending HTTP replies.
+    signalTimer = window.setTimeout(() => {
+      sessionIntermittent = true;
+      paintRaceSignal();
+    }, RACE_SIGNAL_MS);
+  }
 }
 
 function renderRaceResult(room) {
   const { result } = room;
   const rival = result.members.find((member) => member.role !== role);
+  ghost.watch(room.raceId, rival);
   rivalOutcome = rival.outcome;
   element("rival-status").hidden = Boolean(room.timedOut) || rivalOutcome !== "unfinished";
   const timeout = element("race-timeout");
@@ -319,6 +332,7 @@ async function refresh() {
     if (started || resultOnly) {
       if (closed) {
         window.clearTimeout(signalTimer);
+        ghost.stop();
         const signal = element("race-connection");
         signal.textContent = "Se perdió la conexión con la sala.";
         signal.hidden = false;
@@ -342,6 +356,12 @@ function preloadLevel() {
   frame.tabIndex = -1;
   frame.setAttribute("aria-hidden", "true");
   frame.setAttribute("data-carrera-level", "");
+  ghost = createGhostExchange(frame, client.exchangeGhost, element("rival-room"), (intermittent) => {
+    if (visualIntermittent !== intermittent) {
+      visualIntermittent = intermittent;
+      paintRaceSignal();
+    }
+  });
   const loadingTimeout = window.setTimeout(markFailed, 20000);
   function markFailed() {
     window.clearTimeout(loadingTimeout);
@@ -464,6 +484,7 @@ window.addEventListener("pagehide", () => {
   window.clearTimeout(timer);
   window.clearTimeout(signalTimer);
   window.clearTimeout(raceLimitTimer);
+  ghost?.stop();
   if (frame && !resultOnly) {
     // Keep a just-recorded mark even if departure overtakes its regular report.
     client.leave(markSaved ? undefined : markMs).catch(() => {});

@@ -103,11 +103,35 @@ test("two Workers share seat claims, starts, finish marks and expiration in D1",
   const started = JSON.parse(await db.prepare("SELECT state FROM carrera_rooms").first("state"));
   assert.equal(started.deadline, countdown.deadline);
 
+  const { raceId } = hostClock;
+  assert.equal(guestClock.raceId, raceId);
+  const exchange = (worker, seat, sample, id = raceId) => call(worker, "room/ghost", {
+    token: seat?.memberToken, body: { raceId: id, sample }
+  });
+  const pose = { room: 5, x: 288, y: 67, frame: "kid-10", face: -1 };
+  const observation = { sequence: 3, life: 2, observedMs: laterClock.elapsedMs, pose };
+  assert.equal((await exchange(a, null, observation)).status, 401);
+  assert.equal((await exchange(b, guest, observation, "otra-carrera")).status, 409);
+  const ghosts = await Promise.all([
+    exchange(b, guest, observation),
+    exchange(a, guest, { ...observation, sequence: 2, pose: { ...pose, room: 1 } })
+  ]);
+  assert(ghosts.every((response) => response.ok));
+  await exchange(a, guest, { ...observation, sequence: 4, life: 1, pose: { ...pose, room: 1 } });
+  const rivalA = await (await exchange(a, activeHost, null)).json();
+  const rivalB = await (await exchange(b, activeHost, null)).json();
+  for (const { sample: { ageMs, ...rival } } of [rivalA, rivalB]) {
+    assert.deepEqual(rival, observation);
+    assert(ageMs >= 0 && ageMs < 2000);
+  }
+
   await wait(2200);
   const intermittent = await snapshot(b, activeHost);
   assert.equal(intermittent.members[1].intermittent, true);
   assert.equal(intermittent.result.members[1].outcome, "racing");
   await snapshot(a, guest); // Sala accepts on one Worker even if the caller loses the reply.
+  assert((await exchange(b, guest, observation)).ok);
+  assert.equal((await (await exchange(a, activeHost, null)).json()).sample, undefined);
   const restored = await snapshot(b, activeHost);
   assert.equal(restored.startedAtMs, hostClock.startedAtMs);
   assert.equal(restored.members[1].intermittent, undefined);

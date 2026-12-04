@@ -75,7 +75,7 @@ async function api(request, url, env) {
     return json(await rooms.join(invitation, name), 201);
   }
   const action = method === "GET" && route === "room/result" ? "result" :
-    /^room\/(loaded|ready|unavailable|finish)$/.exec(route)?.[1];
+    /^room\/(loaded|ready|unavailable|finish|ghost)$/.exec(route)?.[1];
   if ((method === "POST" && (route === "resume" || action)) ||
       (method === "GET" && (route === "room" || action === "result"))) {
     if (!token) {
@@ -84,6 +84,10 @@ async function api(request, url, env) {
     if (route === "resume") {
       const { invitation } = await readBody(request, ["invitation"]);
       return json(await rooms.resume(invitation, token));
+    }
+    if (action === "ghost") {
+      const details = await readBody(request, ["raceId", "sample"]);
+      return json(await rooms.snapshot(token, action, details));
     }
     if (action === "finish" || (action === "unavailable" && request.headers.has("content-type"))) {
       const { markMs } = await readBody(request, ["markMs"]);
