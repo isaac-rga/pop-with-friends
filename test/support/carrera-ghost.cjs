@@ -143,6 +143,30 @@ function findGhostObservation(actual, at, pose, allowInterpolation) {
   return index === -1 ? undefined : { ...actual[index], interpolated: true };
 }
 
+async function waitForBriefGhostPose(observer, runner, action, face, move) {
+  await frame(runner).evaluate(({ action, face }) => {
+    const game = Phaser.GAMES[0];
+    const matches = new RegExp(action);
+    function hold(event) {
+      const { kid } = game.state.getCurrentState();
+      if (!matches.test(kid.action) || (face !== undefined && event.detail.pose?.face !== face)) {
+        return;
+      }
+      window.frameElement.removeEventListener("carrera:pose", hold);
+      game.paused = true;
+    }
+    // A brief frame can otherwise fall entirely between two HTTPS exchanges.
+    window.frameElement.addEventListener("carrera:pose", hold);
+  }, { action: action.source, face });
+  try {
+    await move();
+    await frame(runner).waitForFunction(() => Phaser.GAMES[0].paused);
+    await waitForGhost(observer, (await readScene(runner)).kid);
+  } finally {
+    await frame(runner).evaluate(() => { Phaser.GAMES[0].paused = false; });
+  }
+}
+
 async function checkGhost(host, guest, allowInterpolation = false) {
   await Promise.all([settle(host), settle(guest)]);
   const rival = await readScene(guest);
@@ -169,35 +193,18 @@ async function checkGhost(host, guest, allowInterpolation = false) {
     return kid.action.startsWith("step") && kid.charFrame !== 15;
   });
   await settle(guest);
-  await pressUntil(guest, ["ArrowLeft"], () => Phaser.GAMES[0].state.getCurrentState().kid.action === "turn");
-  await settle(guest, -1);
-  await pressUntil(guest, ["ArrowRight"], () => Phaser.GAMES[0].state.getCurrentState().kid.action === "turn");
-  await settle(guest, 1);
+  for (const [key, face] of [["ArrowLeft", -1], ["ArrowRight", 1]]) {
+    await waitForBriefGhostPose(host, guest, /^turn$/, face, () =>
+      pressUntil(guest, [key], () => Phaser.GAMES[0].state.getCurrentState().kid.action === "turn"));
+    await settle(guest, face);
+  }
   await pressUntil(guest, ["ArrowUp"], () => /jump/.test(Phaser.GAMES[0].state.getCurrentState().kid.action));
   await settle(guest);
-  await frame(guest).evaluate(() => {
-    const game = Phaser.GAMES[0];
-    function holdLanding() {
-      if (!/land/.test(game.state.getCurrentState().kid.action)) {
-        return;
-      }
-      window.frameElement.removeEventListener("carrera:pose", holdLanding);
-      game.paused = true;
-    }
-    // Landing is brief enough to fall entirely between two HTTPS exchanges
-    // under load. Hold the first real landing tick while the rival receives it.
-    window.frameElement.addEventListener("carrera:pose", holdLanding);
-  });
-  try {
-    await pressUntil(guest, ["ArrowRight"], () => {
+  await waitForBriefGhostPose(host, guest, /land/, undefined, () =>
+    pressUntil(guest, ["ArrowRight"], () => {
       const game = Phaser.GAMES[0];
       return game.state.getCurrentState().kid.inFallDown || game.paused;
-    });
-    await frame(guest).waitForFunction(() => Phaser.GAMES[0].paused);
-    await waitForGhost(host, (await readScene(guest)).kid);
-  } finally {
-    await frame(guest).evaluate(() => { Phaser.GAMES[0].paused = false; });
-  }
+    }));
   await settle(guest);
   await wait(250);
   guest.off("request", onRequest);
