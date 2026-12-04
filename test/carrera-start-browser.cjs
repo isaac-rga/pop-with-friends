@@ -173,33 +173,38 @@ async function measure(host, guest, trial, route, delayMap) {
 }
 
 async function checkRaceClock(host, guest) {
+  const clock = (page) => page.getByRole("timer", { name: "Cronómetro" });
+  await Promise.all([waitReady(host), waitReady(guest)]);
+  await ready(host).click();
+  await host.getByText("Esperando a que tu rival pulse Listo.").waitFor();
+  await ready(guest).click();
+  await Promise.all([host, guest].map(async (page) => {
+    await page.getByText(/^Salida en [123]…$/).waitFor();
+    assert.equal(await clock(page).count(), 0);
+  }));
+
   let delayedStart = false;
   await guest.route("**/api/carrera/room", async (route) => {
     const response = await route.fetch();
-    if (!delayedStart && (await response.json()).phase === "started") {
-      delayedStart = true;
+    const delay = !delayedStart && (await response.json()).phase === "started";
+    if (delay) {
       await wait(600);
     }
     await route.fulfill({ response });
+    delayedStart ||= delay;
   });
-  await Promise.all([waitReady(host), waitReady(guest)]);
-  await ready(host).click();
-  await ready(guest).click();
-  await Promise.all([host, guest].map(async (page) => {
-    await page.getByText("Salida en 3…", { exact: true }).waitFor();
-    assert.equal(await page.getByRole("timer", { name: "Cronómetro" }).count(), 0);
-    await page.getByText("Nivel 1 en marcha", { exact: true }).waitFor();
-  }));
+  try {
+    await Promise.all([host, guest].map((page) => page.getByText("Nivel 1 en marcha", { exact: true }).waitFor()));
+  } finally {
+    await guest.unrouteAll({ behavior: "wait" });
+  }
   assert(delayedStart);
-  await guest.unroute("**/api/carrera/room");
-
-  const clock = (page) => page.getByRole("timer", { name: "Cronómetro" });
-  const readClock = async (page) => {
-    const value = await clock(page).textContent();
+  const clockMilliseconds = (value) => {
     assert.match(value, /^\d{2,}:\d{2},\d$/);
     const [minutes, seconds, tenths] = value.split(/[:,]/).map(Number);
     return (minutes * 60 + seconds) * 1000 + tenths * 100;
   };
+  const readClock = async (page) => clockMilliseconds(await clock(page).textContent());
   assert(await clock(host).isVisible());
   assert(await clock(guest).isVisible());
   const [hostTime, guestTime] = await Promise.all([readClock(host), readClock(guest)]);
@@ -234,6 +239,7 @@ async function checkRaceClock(host, guest) {
 
   const tab = await host.context().newPage();
   const cdp = await host.context().newCDPSession(host);
+  let backgroundAdvanceMs;
   try {
     await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: false });
     await host.bringToFront();
@@ -246,7 +252,11 @@ async function checkRaceClock(host, guest) {
     await cdp.send("Page.setWebLifecycleState", { state: "active" });
     await host.bringToFront();
     await host.waitForFunction(() => document.hasFocus());
-    assert(await readClock(host) >= tabTime + 450, "returning to the tab must include time spent away");
+    const repainted = await clock(host).evaluate((element) => new Promise((resolve) => {
+      requestAnimationFrame(() => resolve(element.textContent));
+    }));
+    backgroundAdvanceMs = clockMilliseconds(repainted) - tabTime;
+    assert(backgroundAdvanceMs >= 450, "the first repaint must include time spent away");
   } finally {
     await cdp.send("Page.setWebLifecycleState", { state: "active" });
     await cdp.detach();
@@ -254,7 +264,7 @@ async function checkRaceClock(host, guest) {
   }
   process.stdout.write(JSON.stringify({
     check: "common-clock", contexts: 2, delayedStartResponseMs: 600,
-    clockDifferenceMs: Math.abs(hostTime - guestTime), pause: true, restart: true, backgroundTab: true
+    clockDifferenceMs: Math.abs(hostTime - guestTime), pause: true, restart: true, backgroundAdvanceMs
   }) + "\n");
 }
 
