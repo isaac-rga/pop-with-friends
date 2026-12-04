@@ -1108,8 +1108,11 @@ async function cancelBeforeStart(host, guest, depart, restored) {
   await Promise.all([waitReady(host), waitReady(guest)]);
   await ready(host).click();
   await host.getByText("Esperando a que tu rival pulse Listo.").waitFor();
-  await ready(guest).click();
-  await host.getByText("Salida en 3…", { exact: true }).waitFor();
+  // Observe the first second before the click can start the shared countdown.
+  await Promise.all([
+    host.getByText("Salida en 3…", { exact: true }).waitFor(),
+    ready(guest).click()
+  ]);
   const staying = depart.role === "host" ? guest : host;
   const leaving = depart.role === "host" ? host : guest;
   await depart.action(leaving);
