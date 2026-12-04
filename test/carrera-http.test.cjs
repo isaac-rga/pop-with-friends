@@ -306,6 +306,7 @@ test("once started a room reports rival disconnection without allowing resume or
   const { body } = await host();
   assert.equal(body.phase, "started");
   assert.deepEqual(body.members.map(({ connected }) => connected), [true, false]);
+  assert(body.members.every(({ markMs }) => markMs === undefined));
   assert.equal((await resume("guest")).status, 410);
   assert.equal((await join()).status, 410);
   assert.equal((await guest()).status, 410);
