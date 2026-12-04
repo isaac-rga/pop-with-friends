@@ -1,4 +1,8 @@
-# Skills de ingeniería de Matt Pocock
+# Skills del proyecto
+
+[Modern Web Guidance](modern-web-guidance/README.md) aporta guías de la plataforma web. Su documentación registra la versión, la licencia y el procedimiento de consulta.
+
+## Skills de ingeniería de Matt Pocock
 
 Selección revisada de [mattpocock/skills](https://github.com/mattpocock/skills/tree/58af1d77d729302e277e034758973e42561a63f8), fijada al commit `58af1d77d729302e277e034758973e42561a63f8`. Se copiaron archivos, sin ejecutar instaladores ni código del proveedor. La licencia MIT original está en [LICENSE.matt-pocock](LICENSE.matt-pocock); el [manifiesto](upstream-manifest.json) registra procedencia y SHA-256 de cada archivo original y de su copia local.
 
