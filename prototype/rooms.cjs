@@ -17,9 +17,13 @@ function displayName(value) {
   return value.trim();
 }
 
+const COUNTDOWN_MS = 3000;
+const AVAILABILITY_MS = 1500;
+
 // Process memory only. No browser, HTTP, game engine or provider dependency.
 class Rooms {
-  constructor() {
+  constructor(now) {
+    this.now = now;
     this.invitations = new Map();
     this.seats = new Map();
   }
@@ -28,18 +32,83 @@ class Rooms {
     name = displayName(name);
     const invitation = randomBytes(24).toString("base64url");
     const memberToken = randomBytes(32).toString("base64url");
-    const room = { members: [{ role: "host", name }] };
+    const room = { members: [], deadline: null, started: false, cancelled: false, revision: 0 };
+    this.addSeat(room, memberToken, "host", name);
     this.invitations.set(invitation, room);
-    this.seats.set(memberToken, room);
     return { invitation, memberToken, room: this.snapshot(memberToken) };
   }
 
-  snapshot(memberToken) {
-    const room = this.seats.get(memberToken);
-    if (!room) {
+  addSeat(room, token, role, name) {
+    const member = { role, name, loaded: false, ready: false };
+    room.members.push(member);
+    this.seats.set(token, { room, member });
+  }
+
+  snapshot(memberToken, action, revision) {
+    const seat = this.seats.get(memberToken);
+    if (!seat) {
       throw new RoomError(401, "not_a_member", "No tienes un asiento en esta sala.");
     }
-    return { members: room.members.map((member) => ({ ...member })) };
+    const { room, member } = seat;
+    const now = this.now();
+    this.advance(room, now);
+
+    if (!room.started) {
+      if (action === "unavailable") {
+        this.invalidate(room, member);
+      } else if (action === "loaded") {
+        member.loaded = true;
+      } else if (action === "ready") {
+        if (!member.loaded || revision !== room.revision) {
+          throw new RoomError(409, "level_not_loaded", "Comprueba que el nivel esté cargado y vuelve a pulsar Listo.");
+        }
+        member.ready = true;
+      }
+      if (member.loaded) {
+        member.availableUntil = now + AVAILABILITY_MS;
+      }
+      if (room.deadline === null && room.members.length === 2 && room.members.every((player) => player.ready)) {
+        room.deadline = now + COUNTDOWN_MS;
+        room.cancelled = false;
+      }
+    }
+
+    const { deadline, started, cancelled } = room;
+    return {
+      phase: started ? "started" : deadline !== null ? "countdown" : "waiting",
+      ...(deadline !== null && !started ? { remainingMs: deadline - now } : {}),
+      ...(room.revision ? { revision: room.revision } : {}),
+      ...(cancelled ? { cancelled } : {}),
+      members: room.members.map(({ role, name, loaded, ready }) => ({ role, name, loaded, ready }))
+    };
+  }
+
+  invalidate(room, member) {
+    member.loaded = false;
+    if (room.members.some((player) => player.ready)) {
+      room.cancelled = true;
+      room.revision += 1;
+      room.deadline = null;
+      for (const player of room.members) {
+        player.ready = false;
+      }
+    }
+  }
+
+  advance(room, now) {
+    if (room.started) {
+      return;
+    }
+    // A late poll evaluates availability at the deadline before renewing its own heartbeat.
+    const cutoff = Math.min(now, room.deadline ?? now);
+    for (const member of room.members) {
+      if (member.loaded && member.availableUntil <= cutoff) {
+        this.invalidate(room, member);
+      }
+    }
+    if (room.deadline !== null && now >= room.deadline) {
+      room.started = true;
+    }
   }
 
   join(invitation, name) {
@@ -53,8 +122,7 @@ class Rooms {
       throw new RoomError(409, "room_full", "Esta sala ya tiene dos jugadores.");
     }
     const memberToken = randomBytes(32).toString("base64url");
-    room.members.push({ role: "guest", name });
-    this.seats.set(memberToken, room);
+    this.addSeat(room, memberToken, "guest", name);
     return { memberToken, room: this.snapshot(memberToken) };
   }
 }

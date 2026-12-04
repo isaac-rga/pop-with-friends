@@ -89,12 +89,12 @@ async function readName(request) {
   return body.name;
 }
 
-function createPrototypeServer({ basePath = "" } = {}) {
+function createPrototypeServer({ basePath = "", now = () => performance.now() } = {}) {
   basePath = basePath.replace(/\/$/, "");
   if (basePath && !/^\/[a-zA-Z0-9/_-]+$/.test(basePath)) {
     throw new Error("Invalid base path");
   }
-  const rooms = new Rooms();
+  const rooms = new Rooms(now);
   const server = http.createServer(async (request, response) => {
     try {
       const host = request.headers.host?.toLowerCase();
@@ -109,13 +109,16 @@ function createPrototypeServer({ basePath = "" } = {}) {
         throw new RoomError(404, "not_found", "Ruta no disponible.");
       }
       const pathname = url.pathname.slice(basePath.length);
+      const action = pathname.match(/^\/api\/carrera\/room\/(loaded|ready|unavailable)$/);
       const join = pathname.match(/^\/api\/carrera\/invitations\/([^/]+)\/join$/);
       if (request.method === "POST" && (pathname === "/api/carrera/rooms" || join)) {
         const name = await readName(request);
         json(response, 201, join ? rooms.join(join[1], name) : rooms.create(name));
-      } else if (request.method === "GET" && pathname === "/api/carrera/room") {
+      } else if ((request.method === "GET" && pathname === "/api/carrera/room") ||
+          (request.method === "POST" && action)) {
         const token = request.headers.authorization?.replace(/^Bearer /, "");
-        json(response, 200, rooms.snapshot(token));
+        request.resume();
+        json(response, 200, rooms.snapshot(token, action?.[1], Number(url.searchParams.get("revision") ?? NaN)));
       } else if (["GET", "HEAD"].includes(request.method) && !pathname.startsWith("/api/")) {
         if (pathname === "/planning") {
           response.writeHead(308, { Location: `${basePath}/planning/${url.search}` });

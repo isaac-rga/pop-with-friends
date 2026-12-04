@@ -64,11 +64,27 @@
       <div class="game_container" id="gameContainer"></div>
     </div>
     <script type="text/javascript">
-      window.onload = () => {
-        let game = new Phaser.Game(640, 400, Phaser.AUTO, "gameContainer", null, false, false);
-        game.state.add("Boot", PrinceJS.Boot);
-        game.state.add("Preloader", PrinceJS.Preloader);
-        game.state.add("Game", PrinceJS.Game);
+      window.onload = async () => {
+        const frame = window.frameElement;
+        const carrera = frame?.hasAttribute("data-carrera-level");
+        let game;
+        try {
+          game = new Phaser.Game(640, 400, Phaser.AUTO, "gameContainer", null, false, false);
+          if (carrera) {
+            const { registerRaceGame } = await import("./assets/carrera/game.js");
+            registerRaceGame(game, frame);
+          } else {
+            game.state.add("Boot", PrinceJS.Boot);
+            game.state.add("Preloader", PrinceJS.Preloader);
+            game.state.add("Game", PrinceJS.Game);
+          }
+        } catch (error) {
+          if (!carrera) {
+            throw error;
+          }
+          frame.dispatchEvent(new CustomEvent("carrera:failed"));
+          return;
+        }
         game.state.add("Title", PrinceJS.Title);
         game.state.add("EndTitle", PrinceJS.EndTitle);
         game.state.add("Credits", PrinceJS.Credits);

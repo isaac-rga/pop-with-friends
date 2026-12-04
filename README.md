@@ -15,7 +15,7 @@ Prince of Persia reimplementation written in HTML5 / JavaScript (MS-DOS version)
 
 `npm run prototype` inicia el sitio y la Sala en `http://127.0.0.1:3000/`. No requiere instalar dependencias: usa módulos nativos de Node. Entra por **Entrar a Carrera**, crea una Sala con un apodo y abre la invitación en otro contexto de navegador. **Jugar** conserva el juego individual.
 
-Este corte solo prueba creación e invitación de dos participantes. No incluye Listo, inicio sincronizado, recuperación ni detección de desconexiones. Los nombres y asientos permanecen en memoria hasta detener el proceso; no se despliega a Sites. `npm start` sigue siendo un servidor estático y no aporta el estado compartido de la Sala.
+El prototipo incluye invitación, Listo y una cuenta común de tres segundos. La recuperación y el aviso tras la salida se documentan por separado. Los nombres y asientos permanecen en memoria hasta detener el proceso; no se despliega a Sites. `npm start` sigue siendo un servidor estático y no aporta el estado compartido de la Sala.
 
 Pruebas y decisiones reversibles: [guía del prototipo](docs/agents/carrera-prototype.md). `npm test` ejecuta las pruebas HTTP sin dependencias externas; `npm run test:rooms:browser` usa Playwright y Chromium ya disponibles.
 

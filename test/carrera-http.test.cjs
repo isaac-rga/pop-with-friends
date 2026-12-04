@@ -32,7 +32,7 @@ test("host creates a room and reads it using a separate seat credential", async 
     headers: { Authorization: `Bearer ${created.memberToken}` }
   });
   assert.equal(snapshot.status, 200);
-  assert.deepEqual(await snapshot.json(), { members: [{ role: "host", name: "Anfitrión de prueba" }] });
+  assert.deepEqual(await snapshot.json(), { phase: "waiting", members: [{ role: "host", name: "Anfitrión de prueba", loaded: false, ready: false }] });
 });
 
 test("guest joins via invitation and both independent credentials read the same two roles", async (t) => {
@@ -43,9 +43,9 @@ test("guest joins via invitation and both independent credentials read the same 
   const guest = await joined.json();
   assert.notEqual(guest.memberToken, host.memberToken);
   assert.equal(guest.invitation, undefined);
-  const expected = { members: [
-    { role: "host", name: "Anfitrión de prueba" },
-    { role: "guest", name: "Invitado de prueba" }
+  const expected = { phase: "waiting", members: [
+    { role: "host", name: "Anfitrión de prueba", loaded: false, ready: false },
+    { role: "guest", name: "Invitado de prueba", loaded: false, ready: false }
   ] };
   for (const token of [host.memberToken, guest.memberToken]) {
     const response = await fetch(`${origin}/api/carrera/room`, { headers: { Authorization: `Bearer ${token}` } });
@@ -79,7 +79,7 @@ test("names are bounded text and the client cannot supply a role", async (t) => 
   }
   const name = '<img src=x onerror="alert(1)">';
   const host = await (await post(`${origin}/api/carrera/rooms`, { name: `  ${name}  ` })).json();
-  assert.deepEqual(host.room.members, [{ role: "host", name }]);
+  assert.deepEqual(host.room.members, [{ role: "host", name, loaded: false, ready: false }]);
   const spoof = await post(`${origin}/api/carrera/invitations/${host.invitation}/join`, { name: "G", role: "admin" });
   assert.equal(spoof.status, 400);
   const guest = await post(`${origin}/api/carrera/invitations/${host.invitation}/join`, { name: "Invitado" });
@@ -143,4 +143,98 @@ test("prototype serves the real site under a prefix without exposing repository 
   }
   assert.equal((await post(`${origin}/pop-with-friends/api/carrera/rooms`, { name: "Host" })).status, 201);
   assert.equal((await fetch(`${origin}/api/carrera/room`)).status, 404);
+});
+
+async function racePair(t) {
+  let time = 0;
+  const origin = await serve(t, { now: () => time });
+  const base = origin + "/api/carrera";
+  const host = await (await post(base + "/rooms", { name: "Anfitrión" })).json();
+  const guest = await (await post(base + "/invitations/" + host.invitation + "/join", { name: "Invitado" })).json();
+  function member(token) {
+    return async (action, revision = 0) => {
+      const response = await fetch(base + "/room" + (action ? "/" + action + "?revision=" + revision : ""), {
+        method: action ? "POST" : "GET",
+        headers: { Authorization: "Bearer " + token }
+      });
+      return { status: response.status, body: await response.json() };
+    };
+  }
+  return { host: member(host.memberToken), guest: member(guest.memberToken), advance: (ms) => { time += ms; } };
+}
+
+test("only a prepared member can mark Listo and one Listo leaves the room waiting", async (t) => {
+  const { host, guest } = await racePair(t);
+  assert.equal((await host("ready")).status, 409);
+  await host("loaded");
+  assert.equal((await host("ready")).status, 200);
+  const { body } = await guest();
+  assert.equal(body.phase, "waiting");
+  assert.deepEqual(body.members.map(({ loaded, ready }) => [loaded, ready]), [[true, true], [false, false]]);
+});
+
+async function bothReady(host, guest) {
+  await host("loaded");
+  await guest("loaded");
+  await host("ready");
+  return (await guest("ready")).body;
+}
+
+test("both Listo schedule one full three-second countdown and never start twice", async (t) => {
+  const { host, guest, advance } = await racePair(t);
+  const scheduled = await bothReady(host, guest);
+  assert.equal(scheduled.phase, "countdown");
+  assert.equal(scheduled.remainingMs, 3000);
+  for (const ms of [1000, 1000, 999]) {
+    advance(ms);
+    assert.equal((await host("ready")).body.phase, "countdown");
+    await guest();
+  }
+  assert.equal((await guest()).body.remainingMs, 1);
+  advance(1);
+  const started = (await host()).body;
+  assert.equal(started.phase, "started");
+  advance(5000);
+  assert.deepEqual((await guest("ready")).body, started);
+  assert.deepEqual((await host("unavailable")).body, started);
+});
+
+test("invalidation cancels an active countdown and clears both Listo", async (t) => {
+  const { host, guest, advance } = await racePair(t);
+  await bothReady(host, guest);
+  advance(100);
+  assert.equal((await guest("unavailable")).body.phase, "waiting");
+  advance(4000);
+  const { body } = await host();
+  assert.equal(body.phase, "waiting");
+  assert(body.cancelled);
+  assert(body.members.every((member) => !member.ready));
+});
+
+test("a silent member whose heartbeat expires before the deadline cannot start", async (t) => {
+  const { host, guest, advance } = await racePair(t);
+  await bothReady(host, guest);
+  advance(1000);
+  await host();
+  advance(1000);
+  const { body } = await host();
+  assert.equal(body.phase, "waiting");
+  assert(body.cancelled);
+  assert.deepEqual(body.members.map(({ loaded, ready }) => [loaded, ready]), [[true, false], [false, false]]);
+  assert.equal((await guest("ready")).status, 409);
+});
+
+test("a Listo sent for a cancelled countdown must be explicitly renewed", async (t) => {
+  const { host, guest, advance } = await racePair(t);
+  await bothReady(host, guest);
+  await guest("unavailable");
+  await guest("loaded");
+  assert.equal((await guest("ready")).status, 409);
+  const { body } = await host();
+  assert.equal(body.phase, "waiting");
+  assert(body.members.every((member) => !member.ready));
+  await host("ready", body.revision);
+  assert.equal((await guest("ready", body.revision)).body.phase, "countdown");
+  advance(20);
+  assert.equal((await guest()).body.remainingMs, 2980);
 });

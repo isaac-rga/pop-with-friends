@@ -18,7 +18,8 @@
     "convert:own:99": "node converter/index.js './converter/98 - Own/level1.xml' 98",
     "convert:own:100": "node converter/index.js './converter/98 - Own/level2.xml' 98",
     "lint": "npm run prettier && eslint . --fix",
-    "prettier": "prettier \"**/*.{js,json,md,html}\" --write --log-level error"
+    "prettier": "prettier \"**/*.{js,json,md,html}\" --write --log-level error",
+    "test:race:browser": "node test/carrera-start-browser.cjs"
   },
   "repository": {
     "type": "git",

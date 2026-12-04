@@ -24,8 +24,8 @@ Detener el proceso borra todas las Salas y sus credenciales. `npm start` conserv
 
 - [rooms.cjs](../../prototype/rooms.cjs) contiene el estado y las reglas de asignación de los dos roles, sin dependencias del navegador, HTTP o PrinceJS.
 - [server.cjs](../../prototype/server.cjs) adapta ese módulo a HTTP y sirve únicamente las entradas del sitio y recursos de juego/interfaz permitidos. No expone el repositorio, documentos locales, configuración ni listado de Salas.
-- [transport.js](../../assets/carrera/transport.js) es el adaptador del navegador; [lobby.js](../../assets/carrera/lobby.js) presenta el estado mediante texto y controles accesibles. El motor permanece intacto.
-- Se usa memoria del proceso y consulta cada segundo para demostrar que dos contextos distintos ven el mismo encuentro. No se usa localStorage, sessionStorage, cookies, ficheros o una base de datos para guardar nombres o credenciales.
+- [transport.js](../../assets/carrera/transport.js) es el adaptador del navegador; [lobby.js](../../assets/carrera/lobby.js) presenta el estado mediante texto y controles accesibles. Carrera reutiliza el motor mediante una entrada de precarga separada del inicio individual.
+- Se usa memoria del proceso y consulta cada 100 ms para demostrar que dos contextos distintos ven el mismo encuentro. No se usa localStorage, sessionStorage, cookies, ficheros o una base de datos para guardar nombres o credenciales.
 - La invitación usa 24 bytes aleatorios criptográficos; cada asiento usa una credencial distinta de 32 bytes, generadas con `node:crypto`. La invitación viaja en el fragmento del enlace; el asiento solo se conserva en memoria de esa página y se presenta al consultar la Sala. Ninguno es un identificador elegido por el usuario.
 - El cliente envía solo su nombre: el servidor asigna `host` o `guest` y rechaza un tercer asiento incluso ante peticiones simultáneas. El contrato no devuelve credenciales del rival. Los nombres son texto de 1 a 40 caracteres sin controles y nunca se insertan como HTML.
 - El servidor no registra peticiones, invitaciones ni nombres. Las pruebas usan apodos ficticios. No hay cuentas, secretos, paquetes nuevos ni servicios contratados.
@@ -42,7 +42,7 @@ Rutas relativas al prefijo configurado, sin CORS:
 | `POST api/carrera/invitations/<invitación>/join` | JSON con `name` | Asigna el único asiento de invitado y devuelve su credencial y Sala. |
 | `GET api/carrera/room` | `Authorization: Bearer <credencial>` | Devuelve los nombres y roles de la Sala de ese asiento. |
 
-Una invitación desconocida da `404`, la Sala llena `409`, un no miembro `401` y un nombre o rol enviado por el cliente no válido `400`. El servidor limita el cuerpo JSON a 2048 bytes, rechaza formatos distintos y orígenes ajenos, y no cachea las respuestas. No hay operación de Listo, arranque, recuperación o cierre competitivo.
+Una invitación desconocida da `404`, la Sala llena `409`, un no miembro `401` y un nombre o rol enviado por el cliente no válido `400`. El servidor limita el cuerpo JSON a 2048 bytes, rechaza formatos distintos y orígenes ajenos, y no cachea las respuestas. Los asientos pueden acreditar carga, marcar Listo y retirar disponibilidad. La Sala toma una sola decisión de arranque.
 
 ## Verificar
 
@@ -66,6 +66,14 @@ Los ciclos TDD partieron de fallos observados: crear Sala (`404` antes de `201`)
 
 - Los asientos no expiran ni se liberan automáticamente; las Salas permanecen en memoria hasta detener el servidor. No detecta que una persona cerró la pestaña. Es una prueba local, no un servidor para exposición pública o carga sostenida.
 - Al recargar se pierde la credencial en memoria y no se recupera el asiento. La reserva de 60 segundos y sus reglas siguen en el ticket 04.
-- No hay Listo, precarga de nivel, cuenta, comienzo común, medición de 500 ms, detección de desconexión ni recuperación de partida.
+- La prueba local cubre precarga, Listo, inicio y cancelación antes de arrancar. La recuperación de asiento y el aviso después del arranque quedan pendientes en este incremento.
 - No hay Ghost, resultados, cronómetro competitivo, videollamada o Cooperativo.
-- No se ha verificado el flujo con dos usuarios autorizados en el sitio privado ni una versión desplegada. La adaptación al entorno privado y el método reproducible de medición siguen pendientes.
+- No se ha verificado el flujo con dos usuarios autorizados en el sitio privado ni una versión desplegada. La adaptación al entorno privado sigue pendiente.
+
+## Medición local del arranque
+
+`npm run test:race:browser` ejecuta tres intentos por ruta por defecto. `CARRERA_TRIALS` permite cambiar esa cantidad. La prueba usa dos contextos Chromium independientes, detiene la carga del mapa para comprobar el botón Listo y registra el primer paso de simulación real de PrinceJS tras arrancar. Comprueba que mover al anfitrión no mueve al invitado.
+
+El test alinea el reloj monotónico de cada página con el de Node acotando la lectura de `performance.now()` del navegador entre dos lecturas del proceso. Usa el menor intervalo de ocho muestras por página. Informa el desfase observado y la suma de semianchos como incertidumbre de calibración. Exige que el desfase más esa incertidumbre sea como máximo 500 ms. La medición no usa la llegada de la respuesta HTTP como sustituto del arranque ni mide pantallas o redes remotas.
+
+Cada cliente consulta al servidor cada 100 ms. El servidor usa su reloj monotónico para fijar la fecha límite tres segundos después del segundo Listo. Un cliente solo arranca al recibir el estado `started`. Un retiro explícito o una expiración de disponibilidad anterior a esa fecha reinicia ambos Listo. El prototipo detecta silencio tras 1,5 s, por lo que una pérdida de red inmediatamente antes de la fecha puede no ser detectable a tiempo.

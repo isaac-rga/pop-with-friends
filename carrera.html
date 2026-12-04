@@ -19,7 +19,7 @@
       <p class="eyebrow">Carrera · Prototipo de sala</p>
       <h1>Una invitación.<br />Dos jugadores.</h1>
       <p class="lead">Encuéntrate con tu rival en una sala privada. Comparte el enlace solo con la persona que quieres invitar.</p>
-      <p class="notice">Este prototipo permite crear la sala y encontrarse. El arranque de la partida todavía no está disponible.</p>
+      <p class="notice">Cuando ambos hayan cargado el nivel 1 y pulsen Listo, la partida arrancará tras una cuenta común de tres segundos.</p>
       <p id="error" role="alert" hidden></p>
       <section id="entry" class="panel" aria-labelledby="entry-title">
         <span class="step" aria-hidden="true">01 / ENCUENTRO</span>
@@ -42,8 +42,13 @@
           <div class="invite-row"><input id="invitation" type="text" readonly /><button id="copy" type="button">Copiar enlace</button></div>
           <p id="copy-status" class="small" role="status">Compártelo en privado con tu invitado.</p>
         </div>
+        <button id="ready" type="button" disabled>Listo</button>
+        <p id="preparation" class="small" role="status">Cargando el nivel 1…</p>
         <p id="connection" class="small" role="status"></p>
         <p class="notice">En este prototipo no se recupera el asiento al recargar. Los asientos se conservan hasta que se reinicia la prueba.</p>
+      </section>
+      <section id="race-game" aria-label="Carrera en curso">
+        <p id="race-status" role="status" hidden>Iniciando el nivel 1…</p>
       </section>
       <noscript><p>Activa JavaScript para crear o abrir una sala. Puedes seguir usando los enlaces de navegación.</p></noscript>
       <footer>Primero encontrarnos. Después, correr juntos. <a href="./#roadmap">Ver el plan de desarrollo →</a></footer>

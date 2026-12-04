@@ -3,9 +3,11 @@ export function createRoomClient() {
   const base = new URL("api/carrera/", window.location.href);
   let memberToken;
 
-  async function request(route, body) {
+  async function request(route, { body, method = "GET", keepalive = false } = {}) {
     const response = await fetch(new URL(route, base), {
-      method: body ? "POST" : "GET",
+      method,
+      keepalive,
+      signal: keepalive ? undefined : AbortSignal.timeout(1200),
       cache: "no-store",
       credentials: "omit",
       redirect: "error",
@@ -29,14 +31,17 @@ export function createRoomClient() {
 
   return {
     async create(name) {
-      const result = await request("rooms", { name });
+      const result = await request("rooms", { method: "POST", body: { name } });
       memberToken = result.memberToken;
       return { invitation: result.invitation, room: result.room };
     },
     async join(invitation, name) {
-      const result = await request(`invitations/${encodeURIComponent(invitation)}/join`, { name });
+      const result = await request(`invitations/${encodeURIComponent(invitation)}/join`, { method: "POST", body: { name } });
       memberToken = result.memberToken;
       return result.room;
+    },
+    updatePreparation(action, keepalive = false) {
+      return request(`room/${action}`, { method: "POST", keepalive });
     },
     snapshot() {
       return request("room");
