@@ -1,5 +1,6 @@
 import { createRoomClient } from "./transport.js";
 import { createGhostExchange } from "./ghost.js";
+import { createDirectGhost } from "./ghost-direct.mjs";
 import { RACE_LIMIT_MS, RACE_SIGNAL_MS, formatRaceTime, roundMarkToTenths } from "./race-time.mjs";
 
 function readTrialLink() {
@@ -35,6 +36,8 @@ let visualIntermittent = false;
 let raceLimitTimer;
 let frame;
 let ghost;
+let direct;
+let directPhase = "fallback";
 let role;
 let prepared = false;
 let levelLoadIssue = false;
@@ -112,6 +115,7 @@ function finishRace() {
     return;
   }
   markMs = sampleElapsedMs(performance.now());
+  direct?.stop();
   ghost.stop();
   element("race-time").hidden = true;
   showOwnMark(roundMarkToTenths(markMs));
@@ -124,6 +128,7 @@ function finishRace() {
 }
 
 function stopRace() {
+  direct?.stop();
   element("race-time").hidden = true;
   frame.inert = true;
   ghost.stop();
@@ -170,6 +175,24 @@ function watchRaceSignal(room) {
       paintRaceSignal();
     }, RACE_SIGNAL_MS);
   }
+}
+
+function paintGhostTransport(drawn = false) {
+  const label = directPhase === "open" ? (drawn ? "WebRTC directo" : "Canal WebRTC abierto, sin pose visible") :
+    directPhase === "connecting" ? "Conectando por WebRTC" : "HTTPS de respaldo";
+  const mode = element("ghost-transport-mode");
+  if (mode.textContent !== label) mode.textContent = label;
+}
+
+function updateDirectGhost(room, sentAt) {
+  if (!direct || !started || !room.raceId) return;
+  if (markMs !== undefined || resultOnly || room.timedOut || room.members.some((member) => !member.connected || member.intermittent) ||
+      !room.result.members.every(({ outcome }) => outcome === "racing")) {
+    direct.stop();
+    return;
+  }
+  ghost.observeClock(room.raceId, room.elapsedMs, sentAt);
+  direct.watch(room.raceId, room.revision ?? 0);
 }
 
 function renderRaceResult(room) {
@@ -341,10 +364,12 @@ async function refresh() {
     if (!leaving) {
       sampleClock(room, sentAt);
       render(room);
+      updateDirectGhost(room, sentAt);
       element("connection").textContent = "";
       watchRaceSignal(room);
     }
   } catch (error) {
+    direct?.stop();
     pendingReady = null;
     element("ready").disabled = true;
     if (["room_closed", "already_started", "not_a_member", "seat_unavailable"].includes(error.code)) {
@@ -395,7 +420,7 @@ function preloadLevel() {
       visualIntermittent = intermittent;
       paintRaceSignal();
     }
-  });
+  }, direct ? { direct, onDirectDrawn: paintGhostTransport } : undefined);
   function showLoadIssue(message) {
     if (frame === loadingFrame && !leaving && !closed && !prepared) {
       levelLoadIssue = true;
@@ -465,6 +490,19 @@ function showRoom(result) {
     trialAdmission = null;
     element("room-title").textContent = "Sala de prueba";
     element("trial-transport").hidden = false;
+    if (result.room.directAvailable === true) {
+      element("ghost-https").hidden = false;
+      direct = createDirectGhost({
+        role, request: client.direct,
+        onState(phase) {
+          directPhase = phase;
+          ghost.useDirect(phase === "open");
+          paintGhostTransport();
+          if (phase === "fallback") element("ghost-https").disabled = true;
+        },
+        onSample: (sample) => ghost.receiveDirect(sample)
+      });
+    }
     window.history.replaceState({ carreraTrialRole: result.role }, "");
   } else if (role === "host") {
     const link = new URL("carrera.html", window.location.href);
@@ -503,6 +541,8 @@ if (trialAdmission !== undefined || trialRecovery) {
       ? "Elige un nombre para crear la sala de prueba."
       : "Cuando el anfitrión cree la sala de prueba, elige un nombre para tomar tu asiento.";
     element("submit").textContent = isHost ? "Crear sala de prueba" : "Entrar a la sala de prueba";
+    element("trial-ip-note").hidden = false;
+    element("submit").setAttribute("aria-describedby", "trial-ip-note");
   } else {
     element("entry").hidden = true;
     if (trialRecovery && client.canResume(null)) {
@@ -543,6 +583,11 @@ element("entry-form").addEventListener("submit", async (event) => {
   }
 });
 
+element("ghost-https").addEventListener("click", () => {
+  direct.optOut();
+  element("ghost-https").disabled = true;
+});
+
 element("copy").addEventListener("click", async () => {
   try {
     await navigator.clipboard.writeText(element("invitation").value);
@@ -564,6 +609,7 @@ window.addEventListener("pagehide", () => {
   window.clearTimeout(timer);
   window.clearTimeout(signalTimer);
   window.clearTimeout(raceLimitTimer);
+  direct?.stop();
   ghost?.stop();
   if (frame && !resultOnly) {
     // Keep a just-recorded mark even if departure overtakes its regular report.

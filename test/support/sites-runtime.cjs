@@ -10,7 +10,7 @@ const sitesChromiumArgs = [
 ];
 
 async function openRuntime({ dual = false, https = false, beforeTrialMigration,
-  bindings, outboundService, extraWorkers = [] } = {}) {
+  bindings, outboundService, port, extraWorkers = [] } = {}) {
   const root = path.resolve(__dirname, "../..");
   const output = path.join(root, "dist");
   const manifest = JSON.parse(await readFile(path.join(output, ".openai/hosting.json"), "utf8"));
@@ -25,6 +25,7 @@ async function openRuntime({ dual = false, https = false, beforeTrialMigration,
   };
   const mf = new Miniflare({
     host: "127.0.0.1",
+    port,
     https,
     log: new Log(LogLevel.NONE),
     workers: [{ ...options, name: "first" }, ...(dual ? [{ ...options, name: "second" }] : []), ...extraWorkers]

@@ -26,6 +26,7 @@
         <span class="step" aria-hidden="true">01 / ENCUENTRO</span>
         <h2 id="entry-title">Crea una sala</h2>
         <p id="entry-description">Tú serás el anfitrión. Habrá un asiento para tu invitado.</p>
+        <p id="trial-ip-note" class="small" hidden>La conexión directa del Ghost puede compartir tu dirección IP con tu rival.</p>
         <form id="entry-form">
           <label for="name">Tu nombre</label>
           <input id="name" name="name" type="text" maxlength="40" autocomplete="off" required aria-describedby="name-note" />
@@ -50,7 +51,10 @@
         <p class="notice">Si recargas o pierdes conexión antes de arrancar, puedes recuperar tu asiento durante 60 segundos en este navegador.</p>
       </section>
       <section id="race-game" aria-label="Carrera en curso">
-        <p id="trial-transport" hidden>Transporte del Ghost <strong id="ghost-transport-mode">HTTPS</strong></p>
+        <div id="trial-transport" hidden>
+          <p role="status">Transporte del Ghost <strong id="ghost-transport-mode">HTTPS de respaldo</strong></p>
+          <button id="ghost-https" type="button" hidden>Usar solo HTTPS</button>
+        </div>
         <p id="race-status" role="status" hidden>Iniciando el nivel 1…</p>
         <p id="race-time" hidden>Cronómetro <span id="race-clock" role="timer" aria-label="Cronómetro"></span></p>
         <p id="race-mark" hidden>Marca <strong id="race-mark-time"></strong></p>

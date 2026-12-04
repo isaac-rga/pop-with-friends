@@ -19,134 +19,134 @@ function directRoomUntil(room, expiresAt) {
     ...room.members.map((member) => raceConnectionExpiresAt(member.availableUntil)));
 }
 
-function directConsentUntil(room, expiresAt) {
-  return Math.min(directRoomUntil(room, expiresAt),
-    ...room.members.map((member) => member.directConsent?.until ?? 0));
+function registrationUntil(room, expiresAt, site) {
+  return Math.min(directRoomUntil(room, expiresAt), ...room.members.map(({ directRegistration: entry }) =>
+    entry && entry.site === site && entry.revision === room.revision ? entry.until : 0));
 }
 
 function directAttemptUntil(room, expiresAt) {
-  const { phase, scope, armUntil } = room.direct;
+  const { phase, scope, armUntil, site } = room.direct;
   const phaseUntil = phase === "arming" ? armUntil : phase === "signaling" ? scope.exp : Infinity;
-  return Math.min(directConsentUntil(room, expiresAt), phaseUntil);
+  return Math.min(registrationUntil(room, expiresAt, site), phaseUntil);
 }
 
 function closeDirect(room) {
   room.direct = { phase: "closed" };
-  for (const member of room.members) {
-    delete member.directConsent;
-  }
+  for (const member of room.members) delete member.directRegistration;
 }
 
-// Reconcile before renewal and after each room mutation. Once an attempt exists,
-// neither a renewed heartbeat nor a relay response can recover a terminal state.
+// Check the old leases before a request can renew them. Rotation, expiry, and
+// withdrawal are terminal for the direct path, including after signaling ends.
 export function reconcileDirect(room, clock, enabled) {
   const { now, expiresAt } = clock;
   const attempt = room.direct;
   if (attempt?.phase === "closed") return;
   const eligible = enabled && directRaceActive(room, clock);
-  if (attempt && (!eligible || directAttemptUntil(room, expiresAt) <= now)) {
+  if ((attempt && (!eligible || directAttemptUntil(room, expiresAt) <= now)) ||
+      room.members.some(({ directRegistration: entry }) =>
+        entry && (!eligible || entry.until <= now || entry.revision !== room.revision))) {
     closeDirect(room);
-    return;
-  }
-  for (const member of room.members) {
-    if (member.directConsent && (!eligible || member.directConsent.until <= now)) {
-      delete member.directConsent;
-    }
   }
 }
 
-function directStatus(room, member, expiresAt) {
+function directStatus(room, member, { now, expiresAt }, site) {
   const attempt = room.direct;
-  if (!attempt) return { state: "waiting" };
-  if ((attempt.phase === "signaling" || attempt.phase === "connected") && member.directConsent?.issued) {
+  if (!attempt) return { state: "waiting", ready: registrationUntil(room, expiresAt, site) > now };
+  if ((attempt.phase === "signaling" || attempt.phase === "connected") && member.directRegistration?.issued) {
     return { state: attempt.phase, validUntil: directAttemptUntil(room, expiresAt) };
   }
   return { state: attempt.phase };
 }
 
-export function directResponse({ state, validUntil }, now) {
-  if (validUntil === undefined) return { state };
+export function directResponse({ state, validUntil, ready }, now) {
+  if (validUntil === undefined) return ready === undefined ? { state } : { state, ready };
   if (validUntil <= now) throw directConflict();
   return { state, validForMs: Math.min(DIRECT_FRESH_MS, validUntil - now) };
 }
 
 function claimDirectPermission(room, member) {
-  if (member.directConsent.issued) throw directConflict();
-  member.directConsent.issued = true;
+  const entry = member.directRegistration;
+  if (entry.issued) throw directConflict();
+  const publicSeats = Object.fromEntries(room.members.map(({ role, directRegistration }) =>
+    [role, { id: directRegistration.id, publicKey: directRegistration.publicKey }]));
+  entry.issued = true;
+  // The current state retains only revocation and freshness metadata after both grants.
+  if (room.members.every(({ directRegistration }) => directRegistration.issued)) {
+    for (const seat of room.members) delete seat.directRegistration.publicKey;
+  }
   return {
-    scope: room.direct.scope,
-    epoch: room.direct.epoch,
-    role: member.role,
-    seat: member.directConsent.id,
-    revision: room.revision
+    scope: room.direct.scope, epoch: room.direct.epoch, role: member.role, seat: entry.id,
+    revision: room.revision, publicSeats
   };
 }
 
-export function transitionDirect(room, member, clock, action, { raceId, enabled, attemptId, epoch }, write) {
+export function transitionDirect(room, member, clock, action, { raceId, attemptId, epoch, publicKey, site }, write) {
   const { now, expiresAt } = clock;
-  if (!member) {
-    throw new RoomError(401, "not_a_member", "El asiento ya no está disponible.");
-  }
-  if (room.trialRoom !== true) {
-    throw new RoomError(404, "not_found", "Ruta no disponible.");
+  if (!member) throw new RoomError(401, "not_a_member", "El asiento ya no está disponible.");
+  if (room.trialRoom !== true) throw new RoomError(404, "not_found", "Ruta no disponible.");
+  if (action === "opt-out" && member.connected) {
+    closeDirect(room);
+    return { state: "closed" };
   }
   if (!room.trialGuestClaimed || !room.started || raceId !== room.raceId) throw directConflict();
 
-  if (action === "consent" && enabled === false) {
+  if (action === "consent") {
     closeDirect(room);
     return { state: "closed" };
   }
   const attempt = room.direct;
   if (attempt?.phase === "closed" && action === "status") return { state: "closed" };
-  if (!directRaceActive(room, clock) || attempt?.phase === "closed") throw directConflict();
+  if (!member.directEntry || !directRaceActive(room, clock) || attempt?.phase === "closed" ||
+      (attempt && attempt.site !== site)) throw directConflict();
 
+  const entry = member.directRegistration;
+  if ((entry && entry.site !== site) || (attemptId !== undefined && attempt?.scope?.attempt !== attemptId) ||
+      ((action === "status" && entry?.issued || action === "connected") && attemptId === undefined)) {
+    throw directConflict();
+  }
   if (action === "cancel-attempt") {
-    if (attempt?.scope.attempt !== attemptId) throw directConflict();
+    if (!attemptId) throw directConflict();
     closeDirect(room);
     return { state: "closed" };
   }
-  // Guard the write against the previous lease, before any renewal extends it.
+  // D1 also tests this deadline at the conditional write, after the read.
   if (attempt) write.before = directAttemptUntil(room, expiresAt);
-  if (action === "consent" || action === "status") {
-    if (member.directConsent) write.before = Math.min(write.before ?? Infinity, member.directConsent.until);
-  }
+  if (entry) write.before = Math.min(write.before ?? Infinity, entry.until);
 
-  if (action === "consent") {
-    member.directConsent ??= { id: randomToken(16) };
-    member.directConsent.until = now + DIRECT_FRESH_MS;
-    write.before ??= member.directConsent.until;
-    return directStatus(room, member, expiresAt);
-  }
-  if (action === "status") {
-    if (member.directConsent) member.directConsent.until = now + DIRECT_FRESH_MS;
-    return directStatus(room, member, expiresAt);
-  }
-  if (action === "connected") {
-    if (!member.directConsent?.issued || (attempt?.phase !== "signaling" && attempt?.phase !== "connected")) {
+  if (action === "register") {
+    if (entry || attempt || room.members.some((seat) => seat.directRegistration?.publicKey === publicKey)) {
       throw directConflict();
     }
-    member.directConsent.until = now + DIRECT_FRESH_MS;
-    member.directConsent.connected = true;
-    if (room.members.every((seat) => seat.directConsent?.connected)) {
+    member.directRegistration = { id: randomToken(16), publicKey, site, revision: room.revision, until: now + DIRECT_FRESH_MS };
+    write.before = member.directRegistration.until;
+    return directStatus(room, member, clock, site);
+  }
+  if (action === "status") {
+    if (entry) entry.until = now + DIRECT_FRESH_MS;
+    return directStatus(room, member, clock, site);
+  }
+  if (action === "connected") {
+    if (!entry?.issued || (attempt?.phase !== "signaling" && attempt?.phase !== "connected")) throw directConflict();
+    entry.until = now + DIRECT_FRESH_MS;
+    entry.connected = true;
+    if (room.members.every((seat) => seat.directRegistration?.connected)) {
       attempt.phase = "connected";
       delete attempt.epoch;
     }
-    return directStatus(room, member, expiresAt);
+    return directStatus(room, member, clock, site);
   }
   if (action === "arm-result") {
-    if (attempt?.phase !== "arming" || attempt.scope.attempt !== attemptId) throw directConflict();
+    if (attempt?.phase !== "arming" || !attemptId) throw directConflict();
     attempt.phase = "signaling";
     attempt.epoch = epoch;
     delete attempt.armUntil;
     return claimDirectPermission(room, member);
   }
   if (action === "permission-check") {
-    if (attempt?.phase !== "signaling" || attempt.scope.attempt !== attemptId || !member.directConsent?.issued) {
-      throw directConflict();
-    }
-    return directStatus(room, member, expiresAt);
+    if (attempt?.phase !== "signaling" || !attemptId || !entry?.issued) throw directConflict();
+    return directStatus(room, member, clock, site);
   }
-  if (action !== "permission" || directConsentUntil(room, expiresAt) <= now ||
+  if (action !== "permission" || registrationUntil(room, expiresAt, site) <= now ||
       (attempt && attempt.phase !== "signaling")) throw directConflict();
   if (attempt) return claimDirectPermission(room, member);
 
@@ -155,10 +155,10 @@ export function transitionDirect(room, member, clock, action, { raceId, enabled,
     exp: Math.min(now + DIRECT_SIGNAL_MS, directRoomUntil(room, expiresAt))
   };
   if (scope.exp <= now + DIRECT_ARM_MS) throw directConflict();
-  const armUntil = Math.min(now + DIRECT_ARM_MS, directConsentUntil(room, expiresAt));
+  const armUntil = Math.min(now + DIRECT_ARM_MS, registrationUntil(room, expiresAt, site));
   write.before = armUntil;
-  room.direct = { phase: "arming", scope, armUntil };
-  const seats = Object.fromEntries(room.members.map(({ role, directConsent }) =>
-    [role, { id: directConsent.id, revision: room.revision }]));
+  room.direct = { phase: "arming", scope, site, armUntil };
+  const seats = Object.fromEntries(room.members.map(({ role, directRegistration }) =>
+    [role, { id: directRegistration.id, revision: room.revision }]));
   return { arm: { scope, seats, armUntil } };
 }

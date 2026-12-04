@@ -2,7 +2,7 @@
 
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { createHash, generateKeyPairSync, randomBytes } = require("node:crypto");
+const { createECDH, createHash, generateKeyPairSync, randomBytes } = require("node:crypto");
 const { setTimeout: wait } = require("node:timers/promises");
 const path = require("node:path");
 const { openRuntime, provisionTrial } = require("./support/sites-runtime.cjs");
@@ -89,7 +89,7 @@ async function fixture(t, { relayBindings, gateway = "" } = {}) {
     const worker = workers[index];
     const proof = randomBytes(32).toString("base64url");
     const response = await call(worker, "trial/" + role, {
-      body: { name: "Fixture " + role, invitation: invitations[role], recoveryHash: createHash("sha256").update(proof).digest("hex") }
+      body: { name: "Fixture " + role, invitation: invitations[role], recoveryHash: createHash("sha256").update(proof).digest("hex"), directNotice: 1 }
     });
     assert.equal(response.status, 201);
     const { memberToken } = await response.json();
@@ -130,12 +130,18 @@ async function fixture(t, { relayBindings, gateway = "" } = {}) {
   return { ...seats, db: local.db, start, upgrade, ordinarySeats, recover, followedRedirect, base: local.base };
 }
 
+function publicKey() {
+  const key = createECDH("prime256v1");
+  return key.generateKeys().toString("base64url");
+}
+
 function direct(seat, route, raceId, details) {
-  return seat.call("room/direct/" + route, { body: { raceId, ...details } });
+  const attemptId = ["status", "connected"].includes(route) ? seat.attemptId : undefined;
+  return seat.call("room/direct/" + route, { body: { raceId, attemptId, ...details } });
 }
 
 async function consentBoth(seats, raceId) {
-  for (const seat of seats) assert.equal((await direct(seat, "consent", raceId, { enabled: true })).status, 200);
+  for (const seat of seats) assert.equal((await direct(seat, "register", raceId, { publicKey: publicKey() })).status, 200);
 }
 
 async function getPermission(seat, raceId) {
@@ -148,7 +154,8 @@ async function openPair(upgrade, seats, raceId) {
   await consentBoth(seats, raceId);
   const sockets = [];
   for (const seat of seats) {
-    const { endpoint, capability } = await getPermission(seat, raceId);
+    const { endpoint, capability, context } = await getPermission(seat, raceId);
+    seat.attemptId = context.attempt;
     const handshake = await upgrade(endpoint, capability);
     assert.equal(handshake.status, 101);
     sockets.push(openSocket(handshake));
@@ -164,23 +171,28 @@ async function until(predicate) {
   assert.fail("Expected fixture event did not arrive");
 }
 
-test("both authenticated trial seats must consent to get independent permissions from the live relay", { timeout: 30000 }, async (t) => {
-  const { host, guest, db, start, upgrade } = await fixture(t);
+test("both authenticated trial seats must register keys to get independent permissions from the live relay", { timeout: 30000 }, async (t) => {
+  const { host, guest, db, start, upgrade, base } = await fixture(t);
   const raceId = await start();
-  assert.equal((await direct(host, "consent", raceId, { enabled: true })).status, 200);
+  const hostKey = publicKey();
+  assert.equal((await direct(host, "register", raceId, { publicKey: hostKey })).status, 200);
+  assert.equal((await direct(host, "register", raceId, { publicKey: publicKey() })).status, 409);
+  assert.equal((await direct(guest, "register", raceId, { publicKey: hostKey })).status, 409);
   assert.equal((await direct(host, "permission", raceId)).status, 409);
   assert.equal((await direct(guest, "permission", raceId)).status, 409);
-  assert.equal((await direct(guest, "consent", raceId, { enabled: true })).status, 200);
+  assert.equal((await direct(guest, "register", raceId, { publicKey: publicKey() })).status, 200);
   const first = await direct(host, "permission", raceId);
   const competing = await Promise.all([direct(guest, "permission", raceId), direct(guest, "permission", raceId)]);
   assert.deepEqual(competing.map(({ status }) => status).sort(), [200, 409]);
   const grants = [first, competing.find(({ ok }) => ok)];
   const sockets = [];
   const capabilities = [];
+  const contexts = [];
   for (const response of grants) {
     assert.equal(response.status, 200);
     assert.match(response.headers.get("cache-control"), /no-store/);
-    const { endpoint, capability, validForMs } = await response.json();
+    const { endpoint, capability, validForMs, context } = await response.json();
+    contexts.push(context);
     assert.equal(endpoint, "wss://relay.test/signal");
     assert(validForMs > 0 && validForMs <= 4000);
     capabilities.push(capability);
@@ -196,13 +208,18 @@ test("both authenticated trial seats must consent to get independent permissions
   await until(() => guestSocket.frames.length === 2);
   assert.deepEqual(guestSocket.frames, [{ type: "ready" }, { type: "offer", ciphertext: "syntheticOpaqueOffer" }]);
   assert.notEqual(...capabilities);
+  assert.deepEqual(contexts[0], contexts[1]);
+  assert.equal(contexts[0].race, raceId);
+  assert.equal(contexts[0].seats.host.publicKey, hostKey);
+  assert.equal(contexts[0].site, new URL(base).origin);
+  assert.notEqual(contexts[0].seats.host.publicKey, contexts[0].seats.guest.publicKey);
   const claims = capabilities.map((capability) => JSON.parse(Buffer.from(capability.split(".")[0], "base64url")));
   assert.deepEqual(claims.map(({ role }) => role), ["host", "guest"]);
   assert.notEqual(claims[0].seat, claims[1].seat);
   assert.equal(claims[0].attempt, claims[1].attempt);
   assert.equal(claims[0].race, raceId);
   const persisted = JSON.stringify((await db.prepare("SELECT * FROM carrera_rooms").all()).results);
-  for (const value of [host.memberToken, guest.memberToken, ...capabilities, "syntheticOpaqueOffer", "relay.test"]) {
+  for (const value of [host.memberToken, guest.memberToken, ...capabilities, ...Object.values(contexts[0].seats).map((seat) => seat.publicKey), "syntheticOpaqueOffer", "relay.test"]) {
     assert(!persisted.includes(value));
   }
   assert.equal((await direct(host, "consent", raceId, { enabled: false })).status, 200);
@@ -221,16 +238,17 @@ test("direct routes require the current HTTPS trial seats and explicit server co
   assert.equal((await host.call("room/direct/status", { body: hostStatus, token: host.proof })).status, 401);
   assert.equal((await host.call("room/direct/status", { body: hostStatus, origin: "https://outside.test" })).status, 403);
   assert.equal((await host.call("room/direct/status", { body: hostStatus, url: base.replace("https:", "http:") })).status, 403);
-  assert.equal((await direct(guest, "consent", raceId, { enabled: true })).status, 401);
-  assert.equal((await direct(activeGuest, "consent", "x".repeat(22), { enabled: true })).status, 409);
-  assert.equal((await direct(activeGuest, "consent", raceId, { enabled: "true" })).status, 400);
+  assert.equal((await direct(guest, "register", raceId, { publicKey: publicKey() })).status, 401);
+  assert.equal((await direct(activeGuest, "register", "x".repeat(22), { publicKey: publicKey() })).status, 409);
+  assert.equal((await direct(activeGuest, "consent", raceId, { enabled: true })).status, 400);
+  assert.equal((await direct(activeGuest, "register", raceId, { publicKey: "B" + "A".repeat(86) })).status, 400);
   assert.equal((await direct(activeGuest, "consent", raceId, { enabled: true, ciphertext: "fixture" })).status, 400);
   assert.equal((await direct(activeGuest, "status?unexpected", raceId)).status, 400);
 
   const ordinary = await ordinarySeats();
   const ordinaryRace = await start(ordinary);
   for (const seat of ordinary) {
-    assert.equal((await direct(seat, "consent", ordinaryRace, { enabled: true })).status, 404);
+    assert.equal((await direct(seat, "register", ordinaryRace, { publicKey: publicKey() })).status, 404);
     assert.equal((await direct(seat, "permission", ordinaryRace)).status, 404);
     assert.equal((await seat.call("room/finish", { body: { markMs: 3000 } })).status, 200);
   }
@@ -245,7 +263,7 @@ test("a missing signing secret or a non-origin relay setting keeps the new pilot
     { CARRERA_RTC_RELAY_ORIGIN: "http://relay.test" }
   ]) {
     const { host } = await fixture(t, { relayBindings });
-    const response = await direct(host, "consent", "x".repeat(22), { enabled: true });
+    const response = await direct(host, "register", "x".repeat(22), { publicKey: publicKey() });
     assert.equal(response.status, 404);
     assert.equal((await host.call("room")).status, 200);
   }
@@ -270,7 +288,7 @@ test("losing only direct freshness closes both sockets while the HTTPS seats sta
   const guestRoom = await (await guest.call("room")).json();
   assert(guestRoom.members.every(({ connected }) => connected));
   assert.deepEqual(await (await direct(guest, "status", raceId)).json(), { state: "closed" });
-  assert.equal((await direct(guest, "consent", raceId, { enabled: true })).status, 409);
+  assert.equal((await direct(guest, "register", raceId, { publicKey: publicKey() })).status, 409);
 });
 
 test("a lost revoke notification still closes HTTPS authority immediately and the relay lease actually expires", { timeout: 40000 }, async (t) => {
@@ -351,6 +369,7 @@ test("the first finish closes an established attempt even after the signaling so
   a.send({ type: "received" });
   b.send({ type: "received" });
   for (const socket of [a, b]) assert.equal((await socket.closed).code, 1000);
+  assert.equal((await direct(host, "connected", raceId, { attemptId: "z".repeat(22) })).status, 409);
   assert.equal((await direct(host, "connected", raceId)).status, 200);
   const established = await (await direct(guest, "connected", raceId)).json();
   assert.equal(established.state, "connected");

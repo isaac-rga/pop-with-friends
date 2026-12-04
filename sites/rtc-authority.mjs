@@ -17,8 +17,19 @@ function encodeDirect(bytes) {
   return btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
 }
 
-function attemptReference({ race, attempt }) {
-  return { raceId: race, attemptId: attempt };
+function attemptReference({ race, attempt }, site) {
+  return { raceId: race, attemptId: attempt, site };
+}
+
+async function validDirectPublicKey(value) {
+  if (typeof value !== "string" || !/^B[A-Za-z0-9_-]{85}[AEIMQUYcgkosw048]$/.test(value)) return false;
+  try {
+    const bytes = Uint8Array.fromBase64(value, { alphabet: "base64url" });
+    await crypto.subtle.importKey("raw", bytes, { name: "ECDH", namedCurve: "P-256" }, false, []);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 async function readDirectEpoch(response) {
@@ -85,9 +96,9 @@ export class RtcAuthority {
       .then((response) => response.body?.cancel()).catch(() => {}));
   }
 
-  async cancelDirect(rooms, token, scope) {
+  async cancelDirect(rooms, token, scope, site) {
     try {
-      await rooms.direct(token, "cancel-attempt", attemptReference(scope));
+      await rooms.direct(token, "cancel-attempt", attemptReference(scope, site));
     } catch {
       this.revokeDirect(scope);
     }
@@ -95,6 +106,7 @@ export class RtcAuthority {
   }
 
   async directRequest(rooms, token, action, input) {
+    const { site } = input;
     await this.signingKey();
     const result = await rooms.direct(token, action, input);
     let grant = result;
@@ -105,20 +117,25 @@ export class RtcAuthority {
         const response = await this.relayPost("arm", { ...scope, seats });
         const epoch = await readDirectEpoch(response);
         if (!epoch) throw new Error();
-        grant = await rooms.direct(token, "arm-result", { ...attemptReference(scope), epoch });
+        grant = await rooms.direct(token, "arm-result", { ...attemptReference(scope, site), epoch });
       } catch {
-        throw await this.cancelDirect(rooms, token, scope);
+        throw await this.cancelDirect(rooms, token, scope, site);
       }
     }
     if (!grant.scope) return directResponse(grant, Date.now());
 
-    const { scope, epoch, role, seat, revision } = grant;
+    const { scope, epoch, role, seat, revision, publicSeats } = grant;
     try {
       const capability = await this.signDirect("join", { ...scope, epoch, role, seat, revision });
-      const status = await rooms.direct(token, "permission-check", attemptReference(scope));
-      return { ...directResponse(status, Date.now()), endpoint: "wss://" + this.origin.host + "/signal", capability };
+      const status = await rooms.direct(token, "permission-check", attemptReference(scope, site));
+      const now = Date.now();
+      return {
+        ...directResponse(status, now), endpoint: "wss://" + this.origin.host + "/signal", capability,
+        context: { ...scope, site, epoch, revision, seats: publicSeats },
+        signalForMs: scope.exp - now
+      };
     } catch {
-      throw await this.cancelDirect(rooms, token, scope);
+      throw await this.cancelDirect(rooms, token, scope, site);
     }
   }
 }

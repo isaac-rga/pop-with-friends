@@ -93,7 +93,9 @@ export class D1Rooms {
     const rooms = new Rooms(() => 0, (size) => size === 24 ? id : keys.next());
     // Creation and pruning are serialized by D1. The deadline and first heartbeat use DB time.
     const { role, room, memberToken, resumeToken } = rooms.create(name, { interpolateGhost: true, trialRoom });
-    const state = JSON.stringify(rooms.state(id));
+    const roomState = rooms.state(id);
+    if (trial?.directEntry) roomState.members[0].directEntry = true;
+    const state = JSON.stringify(roomState);
     const statements = [
       trialRoom ? this.database.prepare(`
         DELETE FROM carrera_rooms WHERE expires_at <= ${D1_NOW} AND ${TRIAL_ROOM} AND EXISTS (${TRIAL_HOST})
@@ -129,6 +131,7 @@ export class D1Rooms {
       error.retryAfter = CREATION_WINDOW_SECONDS;
       throw error;
     }
+    if (this.authority?.enabled && trial?.directEntry) room.directAvailable = true;
     return { ...keys.expose({ role, room, memberToken, resumeToken }), ...(trialRoom ? {} : { invitation }) };
   }
 
@@ -136,13 +139,14 @@ export class D1Rooms {
     return this.change("invitation", await digest(invitation), 2, (room, row) => room.join(row.id, name));
   }
 
-  async joinTrial(name, { invitation, recoveryHash }) {
+  async joinTrial(name, { invitation, recoveryHash, directEntry }) {
     return this.change("trialGuest", await digest(invitation), 1, (room, row) => {
       const state = room.state(row.id);
       if (state.members.some((member) => member.resumeToken === recoveryHash)) {
         throw new RoomError(400, "invalid_request", "Solicitud no válida.");
       }
       const joined = room.join(row.id, name);
+      if (directEntry) state.members.find((member) => member.role === "guest").directEntry = true;
       // The invitation stays spent even if the guest's reservation later expires.
       state.trialGuestClaimed = true;
       return joined;
@@ -221,7 +225,7 @@ export class D1Rooms {
       if (state.trialRoom) {
         for (const member of state.members) {
           const previous = member.role === "host" ? row.host_seat : row.guest_seat;
-          if (member.directConsent && member.memberToken !== previous) delete member.directConsent;
+          if (member.directRegistration && member.memberToken !== previous) delete member.directRegistration;
         }
         reconcileDirect(state, clock, rtcEnabled);
       }
@@ -241,6 +245,10 @@ export class D1Rooms {
       // Expiration and departure can change the room even if the requested operation failed.
       if (rejection) {
         throw rejection;
+      }
+      if (result.room?.trialRoom && this.authority?.enabled && state.direct?.phase !== "closed" &&
+          state.members.find(({ role }) => role === result.role)?.directEntry) {
+        result.room.directAvailable = true;
       }
       return keys.expose(result);
     }

@@ -9,7 +9,9 @@ Corte local encima de `9c06a56400fdab458d308ee2ac41fcfd82198f0c`, con la [admisi
 - La retirada de cualquiera de los asientos, la pérdida de frescura, la salida o rotación, la primera Marca y el fin de la Carrera cierran el intento. El cierre en D1 va primero. El aviso firmado a `/revoke` es asíncrono y tiene un límite de un segundo. Un fallo en ese aviso deja vigente el cierre HTTPS y el relé conserva su propio vencimiento. Una Sala inactiva se reconcilia en la siguiente operación y los plazos siguen corriendo mientras tanto.
 - La autoridad recibe consentimiento, estado y avisos mínimos de los asientos. D1 conserva los identificadores opacos, plazos y estado necesarios para tramitar el intento. Al cerrarlo queda una marca terminal hasta la limpieza de la Sala. La admisión v9 conserva sus propios datos. El navegador envía los sobres cifrados directamente al relé 03A y las respuestas de la autoridad llevan `private, no-store`. Solo el permiso del asiento se devuelve a ese navegador. Los secretos y permisos viajan en bindings, cabeceras o cuerpo HTTPS según su función. Las rutas de control y señalización son fijas. La autoridad prescinde de logging de solicitudes, y la configuración de observabilidad del relé sigue la del 03A.
 
-## Interfaz para el siguiente corte
+## Interfaz histórica de 03B
+
+El [corte 03C](03C-integrar-cliente-directo.md) cambia la confirmación manual por la entrada informada al piloto. Registra claves efímeras por el HTTPS de la Sala y conserva la retirada, los plazos y la autoridad de esta base.
 
 Las peticiones son `POST /api/carrera/room/direct/<operación>` con `Authorization: Bearer …`, JSON y mismo origen. El cuerpo siempre incluye el `raceId` vigente que comparte la Sala HTTPS. Las rutas de este contrato carecen de parámetros de consulta.
 
@@ -33,4 +35,4 @@ La cota reduce la ventana restante cuando falla el aviso al relé y evita confia
 
 `npm run build:sites` seguido de `npm run test:sites:worker` ejecuta el Worker empaquetado con D1 y, para 03B, el relé 03A sin cambios. La suite prueba ambos asientos, la decisión de D1 con dos Workers, revocación y caducidad reales, carreras entre revocación y armado, pérdida de frescura, marcas, control de origen y degradación a HTTPS. El ensayo del relé y la suite Chromium de Sites se ejecutan como en [03A](03A-probar-rele-cloudflare.md) y en el [runbook de Carrera](../../../docs/agents/carrera-sites-runbook.md).
 
-El siguiente corte requiere acordar con Isaac la confirmación de huellas con Coco antes del primer SDP e integrar el cliente criptográfico/WebRTC y su cierre por frescura. Después quedan la prueba Chrome y Safari con redes distintas, la verificación de cupo y condiciones de Workers Free y la habilitación del piloto con autorización separada.
+La [especificación 03C](../spec-03C.md) registra la decisión de Isaac sobre la entrada informada y el cliente criptográfico. La prueba con Safari y redes distintas, la comprobación operativa de Workers Free y la habilitación del piloto siguen sujetas al corte alojado.

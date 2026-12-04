@@ -14,7 +14,7 @@ function json(body, status = 200, headers) {
   return Response.json(body, { status, headers: { ...responseHeaders, ...headers } });
 }
 
-async function readBody(request, fields) {
+async function readBody(request, fields, optional = []) {
   if (request.headers.get("content-type")?.split(";")[0].trim() !== "application/json") {
     throw new RoomError(415, "unsupported_type", "Envía datos en formato JSON.");
   }
@@ -43,7 +43,9 @@ async function readBody(request, fields) {
   } catch {
     throw new RoomError(400, "invalid_request", "Solicitud no válida.");
   }
-  if (!body || Object.keys(body).length !== fields.length || !fields.every((field) => Object.hasOwn(body, field))) {
+  if (!body || typeof body !== "object" || Array.isArray(body) ||
+      !fields.every((field) => Object.hasOwn(body, field)) ||
+      !Object.keys(body).every((field) => fields.includes(field) || optional.includes(field))) {
     throw new RoomError(400, "invalid_request", "Solicitud no válida.");
   }
   if (fields.includes("invitation") && (typeof body.invitation !== "string" || !/^[A-Za-z0-9_-]{32}$/.test(body.invitation))) {
@@ -72,17 +74,24 @@ async function api(request, url, env, context) {
     throw new RoomError(403, "https_required", "Abre la sala de prueba por HTTPS.");
   }
 
-  const direct = /^room\/direct\/(consent|status|permission|connected)$/.exec(route)?.[1];
+  const direct = /^room\/direct\/(register|consent|opt-out|status|permission|connected)$/.exec(route)?.[1];
   if (method === "POST" && direct && authority.enabled) {
     if (!secure) throw new RoomError(403, "https_required", "Abre la sala de prueba por HTTPS.");
     if (!token) throw new RoomError(401, "not_a_member", "No tienes un asiento en esta sala.");
     if (url.search || url.href.endsWith("?")) throw new RoomError(400, "invalid_request", "Solicitud no válida.");
-    const input = await readBody(request, direct === "consent" ? ["raceId", "enabled"] : ["raceId"]);
-    if (typeof input.raceId !== "string" || !/^[A-Za-z0-9_-]{22}$/.test(input.raceId) ||
-        (direct === "consent" && typeof input.enabled !== "boolean")) {
+    const fields = direct === "opt-out" ? [] : ["raceId"];
+    if (direct === "register") fields.push("publicKey");
+    if (direct === "consent") fields.push("enabled");
+    if (direct === "connected") fields.push("attemptId");
+    const input = await readBody(request, fields, direct === "status" ? ["attemptId"] : []);
+    const validId = (id) => typeof id === "string" && /^[A-Za-z0-9_-]{22}$/.test(id);
+    if ((direct !== "opt-out" && !validId(input.raceId)) ||
+        (Object.hasOwn(input, "attemptId") && !validId(input.attemptId)) ||
+        (direct === "consent" && input.enabled !== false) ||
+        (direct === "register" && !await validDirectPublicKey(input.publicKey))) {
       throw new RoomError(400, "invalid_request", "Solicitud no válida.");
     }
-    return json(await authority.directRequest(rooms, token, direct, input));
+    return json(await authority.directRequest(rooms, token, direct, { ...input, site: url.origin }));
   }
 
   if (method === "POST" && route === "rooms") {
@@ -94,11 +103,12 @@ async function api(request, url, env, context) {
     return json(await rooms.join(invitation, name), 201);
   }
   if (method === "POST" && (route === "trial/host" || route === "trial/guest")) {
-    const { name, invitation, recoveryHash } = await readBody(request, ["name", "invitation", "recoveryHash"]);
-    if (typeof recoveryHash !== "string" || !/^[0-9a-f]{64}$/.test(recoveryHash)) {
+    const { name, invitation, recoveryHash, directNotice } = await readBody(request, ["name", "invitation", "recoveryHash"], ["directNotice"]);
+    if (typeof recoveryHash !== "string" || !/^[0-9a-f]{64}$/.test(recoveryHash) ||
+        (directNotice !== undefined && directNotice !== 1)) {
       throw new RoomError(400, "invalid_request", "Solicitud no válida.");
     }
-    const trial = { invitation, recoveryHash };
+    const trial = { invitation, recoveryHash, directEntry: directNotice === 1 };
     return json(await (route === "trial/host" ? rooms.create(name, trial) : rooms.joinTrial(name, trial)), 201);
   }
   const action = method === "GET" && route === "room/result" ? "result" :

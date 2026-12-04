@@ -39,12 +39,12 @@ export function createRoomClient({ trialRole } = {}) {
     }
   }
 
-  async function request(route, { body, method = "GET", keepalive = false, token = memberToken } = {}) {
+  async function request(route, { body, method = "GET", keepalive = false, token = memberToken, timeoutMs = 1200 } = {}) {
     requireTrialHttps();
     const response = await fetch(new URL(route, base), {
       method,
       keepalive,
-      signal: keepalive ? undefined : AbortSignal.timeout(1200),
+      signal: keepalive ? undefined : AbortSignal.timeout(timeoutMs),
       cache: "no-store",
       credentials: "omit",
       redirect: "error",
@@ -112,7 +112,7 @@ export function createRoomClient({ trialRole } = {}) {
       const recoveryHash = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
       try {
         const result = await request(`trial/${trialRole}`, {
-          method: "POST", body: { invitation, name, recoveryHash }
+          method: "POST", body: { invitation, name, recoveryHash, directNotice: 1 }
         });
         return connect(null, result);
       } catch (error) {
@@ -140,6 +140,9 @@ export function createRoomClient({ trialRole } = {}) {
     },
     snapshot() {
       return request("room");
+    },
+    direct(action, body, keepalive = false) {
+      return request("room/direct/" + action, { method: "POST", body, keepalive, timeoutMs: action === "permission" ? 1800 : 1200 });
     },
     exchangeGhost(raceId, sample) {
       return request("room/ghost", { method: "POST", body: { raceId, sample } });
