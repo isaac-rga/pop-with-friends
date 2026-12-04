@@ -21,7 +21,9 @@ async function pair(browser, base, check, configureGuest) {
         window.raceTicks = [];
         document.addEventListener("carrera:playing", (event) => {
           const now = performance.now();
-          const state = event.target.contentWindow.Phaser.GAMES[0].state.getCurrentState();
+          const child = event.target.contentWindow;
+          const state = child.Phaser.GAMES[0].state.getCurrentState();
+          const params = new URLSearchParams(child.location.search);
           window.raceTicks.push({
             now,
             initial: {
@@ -31,7 +33,9 @@ async function pair(browser, base, check, configureGuest) {
               y: state.kid.charY,
               direction: state.kid.charFace,
               health: state.kid.health,
-              sword: state.kid.hasSword
+              sword: state.kid.hasSword,
+              strength: Number(params.get("strength")),
+              minutes: Number(params.get("time"))
             }
           });
         }, true);
@@ -79,7 +83,10 @@ async function alignClock(page) {
 
 async function measure(host, guest, trial, route, delayMap) {
   if (delayMap) {
-    await delayMap.seen;
+    const timeout = AbortSignal.timeout(15000);
+    await Promise.race([delayMap.seen, new Promise((_, reject) => {
+      timeout.addEventListener("abort", () => reject(new Error("Chromium never requested the level 1 map")), { once: true });
+    })]);
     assert(await ready(guest).isDisabled());
     assert.equal(await guest.evaluate(() => window.raceTicks.length), 0);
     delayMap.release();
@@ -102,6 +109,8 @@ async function measure(host, guest, trial, route, delayMap) {
     assert.equal(tick.length, 1);
     assert.equal(tick[0].initial.level, 1);
     assert.equal(tick[0].initial.health, 3);
+    assert.equal(tick[0].initial.strength, 100);
+    assert.equal(tick[0].initial.minutes, 60);
   }
   assert.deepEqual(ticks[0][0].initial, ticks[1][0].initial);
   const [hostStart, guestStart] = ticks.map(([tick], i) => tick.now + clocks[i].offset);
@@ -139,22 +148,64 @@ async function measure(host, guest, trial, route, delayMap) {
   }) + "\n");
 }
 
-async function cancelBeforeStart(host, guest, disconnect) {
+async function cancelBeforeStart(host, guest, depart, restored) {
   await Promise.all([waitReady(host), waitReady(guest)]);
   await ready(host).click();
   await host.getByText("Esperando a que tu rival pulse Listo.").waitFor();
   await ready(guest).click();
   await host.getByText("Salida en 3…", { exact: true }).waitFor();
-  await disconnect(guest);
-  await host.getByText("Preparación cancelada.", { exact: false }).waitFor();
-  await waitReady(host);
-  assert.equal(await host.getByRole("list", { name: "Jugadores" }).getByText("Listo", { exact: true }).count(), 0);
+  const staying = depart.role === "host" ? guest : host;
+  const leaving = depart.role === "host" ? host : guest;
+  await depart.action(leaving);
+  await staying.getByText("Preparación cancelada.", { exact: false }).waitFor();
+  await waitReady(staying);
+  assert.equal(await staying.getByRole("list", { name: "Jugadores" }).getByText("Listo", { exact: true }).count(), 0);
   await new Promise((resolve) => setTimeout(resolve, 3100));
-  assert.equal(await host.evaluate(() => window.raceTicks.length), 0);
-  assert(await ready(host).isEnabled());
+  assert.equal(await staying.evaluate(() => window.raceTicks.length), 0);
+  assert(await ready(staying).isEnabled());
+  await restored?.(leaving);
+  if (restored) {
+    await waitReady(leaving);
+    await staying.getByRole("list", { name: "Jugadores" }).getByText("Nivel cargado", { exact: true }).nth(1).waitFor();
+    assert.equal(await leaving.getByRole("list", { name: "Jugadores" }).getByText("Listo", { exact: true }).count(), 0);
+    assert.equal(await leaving.evaluate(() => window.raceTicks.length), 0);
+    await ready(staying).click();
+    await staying.getByText("Esperando a que tu rival pulse Listo.").waitFor();
+    await ready(leaving).click();
+    await Promise.all([staying, leaving].map((page) => page.getByText("Nivel 1 en marcha", { exact: true }).waitFor()));
+    assert.equal(await leaving.evaluate(() => window.raceTicks.length), 1);
+    assert.equal(await staying.evaluate(() => window.raceTicks.length), 1);
+  }
+}
+
+async function departureAfterStart(host, guest) {
+  await Promise.all([waitReady(host), waitReady(guest)]);
+  await ready(host).click();
+  await ready(guest).click();
+  await Promise.all([host, guest].map((page) => page.getByText("Nivel 1 en marcha", { exact: true }).waitFor()));
+  await guest.reload();
+  await guest.getByRole("alert").filter({ hasText: "Esta sala ya arrancó." }).waitFor();
+  assert.equal(await guest.evaluate(() => window.raceTicks.length), 0);
+  await host.getByText("Rival desconectado", { exact: true }).waitFor();
+  const frame = host.frameLocator("[data-carrera-level]");
+  await frame.locator("canvas").click();
+  await host.keyboard.down("ArrowRight");
+  try {
+    await host.waitForFunction(() => {
+      const game = document.querySelector("[data-carrera-level]").contentWindow.Phaser.GAMES[0];
+      return game.state.getCurrentState().kid.charX >= window.raceTicks[0].initial.x + 10;
+    });
+  } finally {
+    await host.keyboard.up("ArrowRight");
+  }
+  assert.equal(await host.evaluate(() => window.raceTicks.length), 1);
+  await guest.getByRole("link", { name: "Crear una sala nueva", exact: true }).click();
+  await guest.getByRole("button", { name: "Crear sala", exact: true }).waitFor();
 }
 
 async function run() {
+  const trials = Number(process.env.CARRERA_TRIALS || 3);
+  assert(Number.isInteger(trials) && trials > 0, "CARRERA_TRIALS must be a positive integer");
   const browser = await chromium.launch({
     executablePath: process.env.CHROMIUM_PATH || "/usr/bin/chromium", headless: true, args: ["--no-sandbox"]
   });
@@ -165,7 +216,6 @@ async function run() {
       await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
       const base = `http://127.0.0.1:${server.address().port}${basePath}/`;
       try {
-        const trials = Number(process.env.CARRERA_TRIALS || 3);
         for (let trial = 1; trial <= trials; trial++) {
           let release;
           let seen;
@@ -186,10 +236,21 @@ async function run() {
           await host.getByText("Esperando a que tu rival pulse Listo.").waitFor();
           assert.equal(await guest.evaluate(() => window.raceTicks.length), 0);
         }, (page) => page.route("**/assets/maps/level1.json", (route) => route.abort()));
-        await pair(browser, base, (host, guest) => cancelBeforeStart(host, guest, (page) => page.reload()));
-        await pair(browser, base, (host, guest) => cancelBeforeStart(host, guest,
-          (page) => page.route("**/api/carrera/room", (route) => route.abort())));
-        process.stdout.write(JSON.stringify({ route: basePath || "/", failedMapBlocked: true, cancelledOnReload: true, cancelledOnHeartbeatExpiry: true }) + "\n");
+        for (const role of ["host", "guest"]) {
+          await pair(browser, base, (host, guest) => cancelBeforeStart(host, guest,
+            { role, action: (page) => page.reload() }, async () => {}));
+        }
+        const poll = "**/api/carrera/room";
+        for (const role of ["host", "guest"]) {
+          await pair(browser, base, (host, guest) => cancelBeforeStart(host, guest,
+            { role, action: (page) => page.route(poll, (route) => route.abort()) },
+            (page) => page.unroute(poll)));
+        }
+        await pair(browser, base, departureAfterStart);
+        process.stdout.write(JSON.stringify({
+          route: basePath || "/", failedMapBlocked: true, bothRolesReload: true,
+          bothRolesHeartbeatExpiryAndRecovery: true, rivalDisconnectedAndSoloContinues: true
+        }) + "\n");
       } finally {
         await new Promise((resolve) => server.close(resolve));
       }

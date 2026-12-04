@@ -19,6 +19,7 @@ function displayName(value) {
 
 const COUNTDOWN_MS = 3000;
 const AVAILABILITY_MS = 1500;
+const RESERVATION_MS = 60000;
 
 // Process memory only. No browser, HTTP, game engine or provider dependency.
 class Rooms {
@@ -31,17 +32,65 @@ class Rooms {
   create(name) {
     name = displayName(name);
     const invitation = randomBytes(24).toString("base64url");
-    const memberToken = randomBytes(32).toString("base64url");
-    const room = { members: [], deadline: null, started: false, cancelled: false, revision: 0 };
-    this.addSeat(room, memberToken, "host", name);
+    const room = { members: [], deadline: null, started: false, cancelled: false, revision: 0, closed: false };
     this.invitations.set(invitation, room);
-    return { invitation, memberToken, room: this.snapshot(memberToken) };
+    return { invitation, ...this.addSeat(room, "host", name) };
   }
 
-  addSeat(room, token, role, name) {
-    const member = { role, name, loaded: false, ready: false };
+  join(invitation, name) {
+    name = displayName(name);
+    const room = this.waitingRoom(invitation);
+    // The capacity check and assignment are synchronous, including for a reserved seat.
+    if (room.members.length === 2) {
+      throw new RoomError(409, "room_full", "Esta sala ya tiene dos jugadores.");
+    }
+    return this.addSeat(room, "guest", name);
+  }
+
+  waitingRoom(invitation) {
+    const room = this.invitations.get(invitation);
+    if (!room) {
+      throw new RoomError(404, "invalid_invitation", "Enlace de invitación no válido.");
+    }
+    this.advance(room, this.now());
+    if (room.closed) {
+      throw new RoomError(410, "room_closed", "La sala se cerró porque el anfitrión no regresó.");
+    }
+    if (room.started) {
+      throw new RoomError(410, "already_started", "Esta sala ya arrancó. Crea otra sala para volver a correr.");
+    }
+    return room;
+  }
+
+  addSeat(room, role, name) {
+    const member = { role, name, resumeToken: randomBytes(32).toString("base64url"), loaded: false, ready: false };
     room.members.push(member);
-    this.seats.set(token, { room, member });
+    return this.connect(room, member, this.now());
+  }
+
+  connect(room, member, now) {
+    this.seats.delete(member.memberToken);
+    member.memberToken = randomBytes(32).toString("base64url");
+    member.connected = true;
+    member.availableUntil = now + AVAILABILITY_MS;
+    member.reservedUntil = null;
+    this.seats.set(member.memberToken, { room, member });
+    return {
+      role: member.role, memberToken: member.memberToken, resumeToken: member.resumeToken,
+      room: this.view(room, now)
+    };
+  }
+
+  resume(invitation, resumeToken) {
+    const room = this.waitingRoom(invitation);
+    const member = room.members.find((player) => player.resumeToken === resumeToken);
+    if (!member) {
+      throw new RoomError(401, "seat_unavailable", "Esta credencial ya no tiene un asiento reservado.");
+    }
+    const now = this.now();
+    // Treat a reload as a departure even if its previous page did not send a goodbye.
+    this.disconnect(room, member, now);
+    return this.connect(room, member, now);
   }
 
   snapshot(memberToken, action, revision) {
@@ -52,78 +101,107 @@ class Rooms {
     const { room, member } = seat;
     const now = this.now();
     this.advance(room, now);
-
-    if (!room.started) {
-      if (action === "unavailable") {
-        this.invalidate(room, member);
-      } else if (action === "loaded") {
-        member.loaded = true;
-      } else if (action === "ready") {
-        if (!member.loaded || revision !== room.revision) {
-          throw new RoomError(409, "level_not_loaded", "Comprueba que el nivel esté cargado y vuelve a pulsar Listo.");
-        }
-        member.ready = true;
+    if (room.closed) {
+      throw new RoomError(410, "room_closed", "La sala se cerró porque el anfitrión no regresó.");
+    }
+    if (!room.members.includes(member)) {
+      throw new RoomError(401, "not_a_member", "La reserva de tu asiento venció.");
+    }
+    if (action === "unavailable") {
+      this.disconnect(room, member, now);
+      return this.view(room, now);
+    }
+    if (!member.connected) {
+      if (room.started) {
+        throw new RoomError(410, "already_started", "La partida en marcha no se puede recuperar.");
       }
-      if (member.loaded) {
-        member.availableUntil = now + AVAILABILITY_MS;
-      }
-      if (room.deadline === null && room.members.length === 2 && room.members.every((player) => player.ready)) {
-        room.deadline = now + COUNTDOWN_MS;
-        room.cancelled = false;
-      }
+      throw new RoomError(409, "resume_required", "Vuelve a conectar con tu asiento reservado.");
+    }
+    member.availableUntil = now + AVAILABILITY_MS;
+    if (room.started) {
+      return this.view(room, now);
     }
 
-    const { deadline, started, cancelled } = room;
+    if (action === "loaded") {
+      member.loaded = true;
+    } else if (action === "ready") {
+      if (!member.loaded || revision !== room.revision) {
+        throw new RoomError(409, "level_not_loaded", "Comprueba que el nivel esté cargado y vuelve a pulsar Listo.");
+      }
+      member.ready = true;
+    }
+    if (room.deadline === null && room.members.length === 2 && room.members.every((player) => player.ready)) {
+      room.deadline = now + COUNTDOWN_MS;
+      room.cancelled = false;
+    }
+    return this.view(room, now);
+  }
+
+  view(room, now) {
+    const { deadline, started, cancelled, revision } = room;
     return {
       phase: started ? "started" : deadline !== null ? "countdown" : "waiting",
       ...(deadline !== null && !started ? { remainingMs: deadline - now } : {}),
-      ...(room.revision ? { revision: room.revision } : {}),
+      ...(revision ? { revision } : {}),
       ...(cancelled ? { cancelled } : {}),
-      members: room.members.map(({ role, name, loaded, ready }) => ({ role, name, loaded, ready }))
+      members: room.members.map(({ role, name, loaded, ready, connected }) => ({ role, name, loaded, ready, connected }))
     };
   }
 
-  invalidate(room, member) {
-    member.loaded = false;
-    if (room.members.some((player) => player.ready)) {
-      room.cancelled = true;
-      room.revision += 1;
-      room.deadline = null;
-      for (const player of room.members) {
-        player.ready = false;
+  disconnect(room, member, at) {
+    if (!member.connected) {
+      return;
+    }
+    member.connected = false;
+    if (!room.started) {
+      member.loaded = false;
+      member.reservedUntil = at + RESERVATION_MS;
+      if (room.members.some((player) => player.ready)) {
+        room.cancelled = true;
+        room.revision += 1;
+        room.deadline = null;
+        for (const player of room.members) {
+          player.ready = false;
+        }
+      }
+    }
+  }
+
+  expireConnections(room, cutoff) {
+    for (const member of room.members) {
+      if (member.connected && member.availableUntil <= cutoff) {
+        this.disconnect(room, member, member.availableUntil);
       }
     }
   }
 
   advance(room, now) {
+    if (room.closed) {
+      return;
+    }
+    // Resolve loss of availability up to the deadline before committing the one start.
+    this.expireConnections(room, !room.started && room.deadline !== null ? Math.min(now, room.deadline) : now);
+    if (!room.started && room.deadline !== null && now >= room.deadline) {
+      room.started = true;
+    }
+    this.expireConnections(room, now);
     if (room.started) {
       return;
     }
-    // A late poll evaluates availability at the deadline before renewing its own heartbeat.
-    const cutoff = Math.min(now, room.deadline ?? now);
-    for (const member of room.members) {
-      if (member.loaded && member.availableUntil <= cutoff) {
-        this.invalidate(room, member);
-      }
-    }
-    if (room.deadline !== null && now >= room.deadline) {
-      room.started = true;
-    }
-  }
 
-  join(invitation, name) {
-    name = displayName(name);
-    const room = this.invitations.get(invitation);
-    if (!room) {
-      throw new RoomError(404, "invalid_invitation", "Enlace de invitación no válido.");
+    const expired = room.members.filter((member) => member.reservedUntil !== null && member.reservedUntil <= now);
+    if (expired.some((member) => member.role === "host")) {
+      room.closed = true;
+      for (const member of room.members) {
+        this.seats.delete(member.memberToken);
+      }
+      room.members = [];
+    } else if (expired.length) {
+      for (const member of expired) {
+        this.seats.delete(member.memberToken);
+      }
+      room.members = room.members.filter((member) => !expired.includes(member));
     }
-    // No await between the capacity check and assignment: one claim per guest seat.
-    if (room.members.length === 2) {
-      throw new RoomError(409, "room_full", "Esta sala ya tiene dos jugadores.");
-    }
-    const memberToken = randomBytes(32).toString("base64url");
-    this.addSeat(room, memberToken, "guest", name);
-    return { memberToken, room: this.snapshot(memberToken) };
   }
 }
 

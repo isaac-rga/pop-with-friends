@@ -110,13 +110,16 @@ function createPrototypeServer({ basePath = "", now = () => performance.now() } 
       }
       const pathname = url.pathname.slice(basePath.length);
       const action = pathname.match(/^\/api\/carrera\/room\/(loaded|ready|unavailable)$/);
-      const join = pathname.match(/^\/api\/carrera\/invitations\/([^/]+)\/join$/);
-      if (request.method === "POST" && (pathname === "/api/carrera/rooms" || join)) {
+      const invitation = pathname.match(/^\/api\/carrera\/invitations\/([^/]+)\/(join|resume)$/);
+      const token = request.headers.authorization?.match(/^Bearer ([A-Za-z0-9_-]+)$/)?.[1];
+      if (request.method === "POST" && (pathname === "/api/carrera/rooms" || invitation?.[2] === "join")) {
         const name = await readName(request);
-        json(response, 201, join ? rooms.join(join[1], name) : rooms.create(name));
+        json(response, 201, invitation ? rooms.join(invitation[1], name) : rooms.create(name));
+      } else if (request.method === "POST" && invitation?.[2] === "resume") {
+        request.resume();
+        json(response, 200, rooms.resume(invitation[1], token));
       } else if ((request.method === "GET" && pathname === "/api/carrera/room") ||
           (request.method === "POST" && action)) {
-        const token = request.headers.authorization?.replace(/^Bearer /, "");
         request.resume();
         json(response, 200, rooms.snapshot(token, action?.[1], Number(url.searchParams.get("revision") ?? NaN)));
       } else if (["GET", "HEAD"].includes(request.method) && !pathname.startsWith("/api/")) {

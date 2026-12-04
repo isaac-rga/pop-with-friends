@@ -1,9 +1,32 @@
-// Membership exists only in this page's memory. The prototype has no persistence.
 export function createRoomClient() {
   const base = new URL("api/carrera/", window.location.href);
   let memberToken;
 
-  async function request(route, { body, method = "GET", keepalive = false } = {}) {
+  function recoveryKey(invitation) {
+    return "pop-carrera-resume:" + invitation;
+  }
+
+  function recoveryToken(invitation) {
+    try {
+      return window.localStorage.getItem(recoveryKey(invitation));
+    } catch {
+      return null;
+    }
+  }
+
+  function remember(invitation, token) {
+    try {
+      if (token) {
+        window.localStorage.setItem(recoveryKey(invitation), token);
+      } else {
+        window.localStorage.removeItem(recoveryKey(invitation));
+      }
+    } catch {
+      // The room still works if the browser blocks storage. Reload cannot restore the seat.
+    }
+  }
+
+  async function request(route, { body, method = "GET", keepalive = false, token = memberToken } = {}) {
     const response = await fetch(new URL(route, base), {
       method,
       keepalive,
@@ -13,7 +36,7 @@ export function createRoomClient() {
       redirect: "error",
       headers: {
         ...(body ? { "Content-Type": "application/json" } : {}),
-        ...(memberToken ? { Authorization: `Bearer ${memberToken}` } : {})
+        ...(token ? { Authorization: `Bearer ${token}` } : {})
       },
       ...(body ? { body: JSON.stringify(body) } : {})
     });
@@ -24,21 +47,43 @@ export function createRoomClient() {
       throw new Error("La sala no está disponible en este entorno. Puedes volver al plan o jugar individual.");
     }
     if (!response.ok) {
-      throw new Error(result.message || "No se pudo abrir la sala.");
+      const error = new Error(result.message || "No se pudo abrir la sala.");
+      error.code = result.code;
+      throw error;
     }
     return result;
   }
 
+  function connect(invitation, result) {
+    memberToken = result.memberToken;
+    remember(invitation, result.resumeToken);
+    return { invitation, role: result.role, room: result.room };
+  }
+
   return {
+    canResume(invitation) {
+      return Boolean(recoveryToken(invitation));
+    },
     async create(name) {
       const result = await request("rooms", { method: "POST", body: { name } });
-      memberToken = result.memberToken;
-      return { invitation: result.invitation, room: result.room };
+      return connect(result.invitation, result);
     },
     async join(invitation, name) {
       const result = await request(`invitations/${encodeURIComponent(invitation)}/join`, { method: "POST", body: { name } });
-      memberToken = result.memberToken;
-      return result.room;
+      return connect(invitation, result);
+    },
+    async resume(invitation) {
+      try {
+        const result = await request(`invitations/${encodeURIComponent(invitation)}/resume`, {
+          method: "POST", token: recoveryToken(invitation)
+        });
+        return connect(invitation, result);
+      } catch (error) {
+        if (["seat_unavailable", "room_closed", "already_started", "invalid_invitation"].includes(error.code)) {
+          remember(invitation, null);
+        }
+        throw error;
+      }
     },
     updatePreparation(action, keepalive = false) {
       return request(`room/${action}`, { method: "POST", keepalive });

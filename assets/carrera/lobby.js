@@ -2,7 +2,7 @@ import { createRoomClient } from "./transport.js";
 
 const client = createRoomClient();
 const element = (id) => document.getElementById(id);
-const invitation = new URLSearchParams(window.location.hash.slice(1)).get("invitation");
+let invitation = new URLSearchParams(window.location.hash.slice(1)).get("invitation");
 let lastSnapshot;
 let timer;
 let frame;
@@ -13,6 +13,7 @@ let started = false;
 let leaving = false;
 let pendingReady = null;
 let readinessRevision = 0;
+let closed = false;
 
 function showError(message) {
   element("error").textContent = message;
@@ -28,11 +29,17 @@ function render(room) {
   const self = room.members.find((member) => member.role === role);
   readinessRevision = room.revision ?? 0;
   element("ready").disabled = !prepared || !self?.loaded || self.ready || started;
-  if (room.phase === "started" && prepared && !started) {
+  if (started) {
+    const rival = room.members.find((member) => member.role !== role);
+    element("rival-status").hidden = Boolean(rival?.connected);
+    return;
+  }
+  if (room.phase === "started" && prepared) {
     started = true;
     element("ready").disabled = true;
     element("room").hidden = true;
     element("race-status").hidden = false;
+    element("next-room").hidden = false;
     frame.classList.remove("preloading");
     frame.removeAttribute("aria-hidden");
     frame.tabIndex = 0;
@@ -42,8 +49,8 @@ function render(room) {
     element("preparation").textContent = `Salida en ${Math.ceil(room.remainingMs / 1000)}…`;
   } else if (!failed) {
     element("preparation").textContent = !prepared ? "Cargando el nivel 1…" :
-      room.cancelled ? "Preparación cancelada. Ambos deben pulsar Listo de nuevo." :
-      self?.ready ? "Esperando a que tu rival pulse Listo." : "Nivel 1 cargado.";
+      self?.ready ? "Esperando a que tu rival pulse Listo." :
+      room.cancelled ? "Preparación cancelada. Ambos deben pulsar Listo de nuevo." : "Nivel 1 cargado.";
   }
 }
 
@@ -58,7 +65,8 @@ function renderMembers(members) {
     role.textContent = member.role === "host" ? "Anfitrión" : "Invitado";
     const status = document.createElement("span");
     status.className = "small";
-    status.textContent = member.ready ? "Listo" : member.loaded ? "Nivel cargado" : "Sin preparar";
+    status.textContent = !member.connected ? "Asiento reservado" :
+      member.ready ? "Listo" : member.loaded ? "Nivel cargado" : "Sin preparar";
     const label = document.createElement("div");
     label.append(name, status);
     item.append(label, role);
@@ -71,7 +79,16 @@ function renderMembers(members) {
 
 async function refresh() {
   try {
-    let room = await client.snapshot();
+    let room;
+    try {
+      room = await client.snapshot();
+    } catch (error) {
+      if (error.code !== "resume_required" || leaving || failed || started || !client.canResume(invitation)) {
+        throw error;
+      }
+      pendingReady = null;
+      room = (await client.resume(invitation)).room;
+    }
     if (leaving) {
       return;
     }
@@ -89,14 +106,25 @@ async function refresh() {
     if (!leaving) {
       render(room);
       element("connection").textContent = "";
+      element("race-connection").hidden = true;
     }
-  } catch {
+  } catch (error) {
     pendingReady = null;
     element("ready").disabled = true;
-    element("connection").textContent = "No se pudo actualizar la sala. Se volverá a intentar.";
+    if (["room_closed", "already_started", "not_a_member", "seat_unavailable"].includes(error.code)) {
+      closed = true;
+    }
+    if (started) {
+      element("race-connection").hidden = false;
+    } else if (closed) {
+      element("preparation").textContent = error.message;
+      element("new-room").hidden = false;
+    } else if (!failed) {
+      element("connection").textContent = "No se pudo actualizar la sala. Se volverá a intentar.";
+    }
   }
-  if (!started && !leaving) {
-    timer = window.setTimeout(refresh, 100);
+  if (!leaving && !closed && !failed) {
+    timer = window.setTimeout(refresh, started ? 250 : 100);
   }
 }
 
@@ -138,6 +166,37 @@ element("ready").addEventListener("click", () => {
   }
 });
 
+function showRoom(result) {
+  invitation = result.invitation;
+  role = result.role;
+  if (role === "host") {
+    const link = new URL("carrera.html", window.location.href);
+    link.hash = new URLSearchParams({ invitation }).toString();
+    element("invitation").value = link.href;
+    element("invitation-panel").hidden = false;
+    window.history.replaceState(null, "", link);
+  }
+  render(result.room);
+  element("name").value = "";
+  element("entry").hidden = true;
+  element("room").hidden = false;
+  element("room-title").focus();
+  preloadLevel();
+  timer = window.setTimeout(refresh, 100);
+}
+
+async function restore() {
+  element("submit").disabled = true;
+  try {
+    showRoom(await client.resume(invitation));
+  } catch (error) {
+    showError(error.message);
+    const terminal = ["room_closed", "already_started", "invalid_invitation"].includes(error.code);
+    element("submit").disabled = terminal;
+    element("new-room").hidden = !terminal;
+  }
+}
+
 if (invitation !== null) {
   element("entry-title").textContent = "Te han invitado";
   element("entry-description").textContent = "Elige un nombre para ocupar el asiento del invitado.";
@@ -145,6 +204,8 @@ if (invitation !== null) {
   if (!/^[A-Za-z0-9_-]{32}$/.test(invitation)) {
     showError("Enlace de invitación no válido.");
     element("submit").disabled = true;
+  } else if (client.canResume(invitation)) {
+    restore();
   }
 }
 
@@ -154,30 +215,12 @@ element("entry-form").addEventListener("submit", async (event) => {
   element("error").hidden = true;
   try {
     const name = element("name").value;
-    let room;
-    if (invitation === null) {
-      const result = await client.create(name);
-      role = "host";
-      room = result.room;
-      const link = new URL("carrera.html", window.location.href);
-      link.search = "";
-      link.hash = new URLSearchParams({ invitation: result.invitation }).toString();
-      element("invitation").value = link.href;
-      element("invitation-panel").hidden = false;
-    } else {
-      room = await client.join(invitation, name);
-      role = "guest";
-    }
-    render(room);
-    element("name").value = "";
-    element("entry").hidden = true;
-    element("room").hidden = false;
-    element("room-title").focus();
-    preloadLevel();
-    timer = window.setTimeout(refresh, 100);
+    showRoom(invitation === null ? await client.create(name) : await client.join(invitation, name));
   } catch (error) {
     showError(error.message || "No se pudo conectar con la sala. Inténtalo de nuevo.");
-    element("submit").disabled = false;
+    const terminal = ["room_closed", "already_started"].includes(error.code);
+    element("submit").disabled = terminal;
+    element("new-room").hidden = !terminal;
   }
 });
 
@@ -200,7 +243,7 @@ document.querySelector(".skip").addEventListener("click", (event) => {
 window.addEventListener("pagehide", () => {
   leaving = true;
   window.clearTimeout(timer);
-  if (frame && !started) {
+  if (frame) {
     client.updatePreparation("unavailable", true).catch(() => {});
   }
 });
@@ -209,6 +252,13 @@ window.addEventListener("pagehide", () => {
 window.addEventListener("hashchange", () => {
   const nextInvitation = new URLSearchParams(window.location.hash.slice(1)).get("invitation");
   if (nextInvitation !== invitation) {
+    window.location.reload();
+  }
+});
+
+
+window.addEventListener("pageshow", (event) => {
+  if (event.persisted && leaving) {
     window.location.reload();
   }
 });

@@ -4,13 +4,13 @@
 
 **Blocked by:** 03: Arrancar juntos tras una cuenta común.
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Recarga y desconexión de cada rol cancelan la cuenta vigente y quitan Listo a ambos; una cuenta cancelada nunca acaba arrancando.
-- [ ] El asiento se reserva 60 segundos y se recupera dentro de esa ventana en el mismo navegador; ambos deben marcar Listo nuevamente tras la carga necesaria.
-- [ ] Si vence la ausencia del invitado se libera su plaza; si vence la del anfitrión se cierra la Sala.
-- [ ] Se definen y prueban el evento de referencia, los límites de la ventana y la carrera entre reconexión y arranque.
+- [x] Recarga y desconexión de cada rol cancelan la cuenta vigente y quitan Listo a ambos; una cuenta cancelada nunca acaba arrancando.
+- [x] El asiento se reserva 60 segundos y se recupera dentro de esa ventana en el mismo navegador; ambos deben marcar Listo nuevamente tras la carga necesaria.
+- [x] Si vence la ausencia del invitado se libera su plaza; si vence la del anfitrión se cierra la Sala.
+- [x] Se definen y prueban el evento de referencia, los límites de la ventana y la carrera entre reconexión y arranque.
 
 ## Comments
 
-Pendiente. La reserva de 60 segundos no se simula ni se da por resuelta en el primer prototipo.
+Verificado en local para recarga de ambos roles y corte de polling. Dos contextos Chromium comprueban la cancelación, recuperación, preparación renovada y una nueva cuenta. El contrato HTTP verifica el límite de 60 segundos con reloj controlado, la plaza reservada, la liberación del invitado y el cierre por ausencia del anfitrión. El plazo comienza al detectarse la pérdida. El nuevo canal invalida la conexión anterior.

@@ -1,6 +1,6 @@
-# Prototipo local: crear e invitar a una Sala
+# Carrera en el servidor local
 
-Entrega del [ticket 01](../../.scratch/carrera-sala-privada/issues/01-prototipo-de-invitacion.md). La [especificación completa](../../.scratch/carrera-sala-privada/spec.md) conserva tickets pendientes: este prototipo no completa la feature.
+El [tracker](../../.scratch/carrera-sala-privada/README.md) reúne la invitación, el arranque y la desconexión local verificados. La [aceptación privada](carrera-private-acceptance.md) queda pendiente del entorno compartido y de dos usuarios autorizados.
 
 ## Ejecutar sin instalar dependencias
 
@@ -25,8 +25,8 @@ Detener el proceso borra todas las Salas y sus credenciales. `npm start` conserv
 - [rooms.cjs](../../prototype/rooms.cjs) contiene el estado y las reglas de asignación de los dos roles, sin dependencias del navegador, HTTP o PrinceJS.
 - [server.cjs](../../prototype/server.cjs) adapta ese módulo a HTTP y sirve únicamente las entradas del sitio y recursos de juego/interfaz permitidos. No expone el repositorio, documentos locales, configuración ni listado de Salas.
 - [transport.js](../../assets/carrera/transport.js) es el adaptador del navegador; [lobby.js](../../assets/carrera/lobby.js) presenta el estado mediante texto y controles accesibles. Carrera reutiliza el motor mediante una entrada de precarga separada del inicio individual.
-- Se usa memoria del proceso y consulta cada 100 ms para demostrar que dos contextos distintos ven el mismo encuentro. No se usa localStorage, sessionStorage, cookies, ficheros o una base de datos para guardar nombres o credenciales.
-- La invitación usa 24 bytes aleatorios criptográficos; cada asiento usa una credencial distinta de 32 bytes, generadas con `node:crypto`. La invitación viaja en el fragmento del enlace; el asiento solo se conserva en memoria de esa página y se presenta al consultar la Sala. Ninguno es un identificador elegido por el usuario.
+- Se usa memoria del proceso y consulta cada 100 ms para demostrar que dos contextos distintos ven el mismo encuentro. El navegador guarda solo la credencial de recuperación por invitación en localStorage. Los nombres y el estado compartido viven en la memoria del servidor.
+- La invitación usa 24 bytes aleatorios. La credencial de recuperación y la de conexión usan 32 bytes independientes generados con `node:crypto`. Solo la invitación aparece en el enlace. La credencial activa permanece en la página y rota al recuperar el asiento.
 - El cliente envía solo su nombre: el servidor asigna `host` o `guest` y rechaza un tercer asiento incluso ante peticiones simultáneas. El contrato no devuelve credenciales del rival. Los nombres son texto de 1 a 40 caracteres sin controles y nunca se insertan como HTML.
 - El servidor no registra peticiones, invitaciones ni nombres. Las pruebas usan apodos ficticios. No hay cuentas, secretos, paquetes nuevos ni servicios contratados.
 
@@ -38,11 +38,13 @@ Rutas relativas al prefijo configurado, sin CORS:
 
 | Operación | Entrada | Resultado |
 | --- | --- | --- |
-| `POST api/carrera/rooms` | JSON con `name` | Crea anfitrión; devuelve invitación, credencial del asiento y Sala. |
-| `POST api/carrera/invitations/<invitación>/join` | JSON con `name` | Asigna el único asiento de invitado y devuelve su credencial y Sala. |
-| `GET api/carrera/room` | `Authorization: Bearer <credencial>` | Devuelve los nombres y roles de la Sala de ese asiento. |
+| `POST api/carrera/rooms` | JSON con `name` | Crea anfitrión; devuelve invitación, credenciales de conexión y recuperación, y Sala. |
+| `POST api/carrera/invitations/<invitación>/join` | JSON con `name` | Asigna el único asiento de invitado y devuelve las credenciales del invitado y la Sala. |
+| `GET api/carrera/room` | Credencial de conexión | Devuelve nombres, roles, preparación y conexión. Renueva la disponibilidad. |
+| `POST api/carrera/room/loaded`, `ready?revision=N`, `unavailable` | Credencial de conexión | Acredita carga, registra Listo para la revisión vigente o notifica la salida. |
+| `POST api/carrera/invitations/<invitación>/resume` | Credencial de recuperación | Reclama el asiento previo al arranque y reemplaza la conexión anterior. |
 
-Una invitación desconocida da `404`, la Sala llena `409`, un no miembro `401` y un nombre o rol enviado por el cliente no válido `400`. El servidor limita el cuerpo JSON a 2048 bytes, rechaza formatos distintos y orígenes ajenos, y no cachea las respuestas. Los asientos pueden acreditar carga, marcar Listo y retirar disponibilidad. La Sala toma una sola decisión de arranque.
+Una invitación desconocida da `404`, la Sala llena `409`, un no miembro `401` y un nombre o rol enviado por el cliente no válido `400`. El servidor limita el cuerpo JSON a 2048 bytes, rechaza formatos distintos y orígenes ajenos, y no cachea las respuestas. Los asientos pueden acreditar carga, marcar Listo y retirar disponibilidad. Una Sala ya iniciada o cerrada responde con `410` al intentar entrar o recuperar. La Sala toma una sola decisión de arranque.
 
 ## Verificar
 
@@ -62,13 +64,13 @@ Se puede indicar el ejecutable mediante `CHROMIUM_PATH`. `EVIDENCE_DIR` permite 
 
 Los ciclos TDD partieron de fallos observados: crear Sala (`404` antes de `201`), entrar el invitado (`404` antes de `201`), capacidad (seis entradas aceptadas antes del límite), validación (entrada inválida aceptada), protección HTTP y sitio bajo prefijo. La interfaz falló al no existir Entrar a Carrera antes de añadirla. Los resultados de ejecución se registran en el ticket, sin extrapolarlos al resto del proyecto.
 
-## Límites pendientes
+## Desconexión y límites locales
 
-- Los asientos no expiran ni se liberan automáticamente; las Salas permanecen en memoria hasta detener el servidor. No detecta que una persona cerró la pestaña. Es una prueba local, no un servidor para exposición pública o carga sostenida.
-- Al recargar se pierde la credencial en memoria y no se recupera el asiento. La reserva de 60 segundos y sus reglas siguen en el ticket 04.
-- La prueba local cubre precarga, Listo, inicio y cancelación antes de arrancar. La recuperación de asiento y el aviso después del arranque quedan pendientes en este incremento.
-- No hay Ghost, resultados, cronómetro competitivo, videollamada o Cooperativo.
-- No se ha verificado el flujo con dos usuarios autorizados en el sitio privado ni una versión desplegada. La adaptación al entorno privado sigue pendiente.
+- El servidor detecta una salida explícita al recibir `unavailable`. Sin ese aviso, la detecta al vencer 1,5 s desde el último contacto. Los 60 segundos de reserva empiezan en ese momento. El servidor aplica los vencimientos antes de resolver la siguiente petición y nunca concede un asiento fuera del plazo.
+- Antes de salir a jugar, recargar o recuperar una conexión invalida cualquier cuenta en curso y ambos deben marcar Listo de nuevo. Si expira el invitado se libera su asiento. Si expira el anfitrión se cierra la Sala.
+- Después del arranque, el cliente conectado muestra Rival desconectado y el juego local sigue. El otro no puede retomar la partida ni usar la invitación para una segunda salida.
+- La recuperación exige conservar el almacenamiento del mismo perfil y origen. Bloquear o borrar localStorage elimina esa capacidad. Un segundo tab del mismo perfil que reclame la misma invitación antes de la salida toma el asiento y reemplaza la conexión anterior.
+- El proceso conserva las salas en memoria y pierde el estado al reiniciar. No se comprobó el escenario privado con dos usuarios. Consulta los [requisitos de backend y guion de aceptación](carrera-private-acceptance.md).
 
 ## Medición local del arranque
 

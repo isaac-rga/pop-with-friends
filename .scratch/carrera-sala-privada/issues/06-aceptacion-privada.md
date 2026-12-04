@@ -4,7 +4,7 @@
 
 **Blocked by:** 04: Recuperar el asiento antes del arranque; 05: Continuar si el rival se desconecta tras arrancar.
 
-**Status:** ready-for-agent
+**Status:** blocked
 
 - [ ] Se revisa primero cómo llevar el estado compartido al entorno privado existente; el prototipo local no fija un proveedor ni acredita compatibilidad con Sites.
 - [ ] Solo con autorización de despliegue se prueba el mismo SHA en la ruta real con dos usuarios ya autorizados, sin conceder accesos ni cambiar audiencia.
@@ -14,4 +14,4 @@
 
 ## Comments
 
-Pendiente. No autoriza contratar servicios, cambiar hosting, abrir accesos o desplegar un prototipo incompleto. Dos contextos locales no equivalen a esta prueba privada de dos usuarios.
+Pendiente de una ruta privada que pueda alcanzar el backend compartido y de la prueba con dos usuarios ya autorizados. El [guion de aceptación y requisitos de backend](../../../docs/agents/carrera-private-acceptance.md) describe la coordinación, medición y trazabilidad requeridas.

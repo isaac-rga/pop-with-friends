@@ -52,7 +52,11 @@ async function check(browser, basePath) {
     assert(await host.getByRole("heading", { name: "Tu sala" }).isVisible());
     for (const page of [host, guest]) {
       assert.equal(await page.getByRole("list", { name: "Jugadores" }).getByRole("listitem").count(), 2);
-      assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length), 0);
+      const storage = await page.evaluate(() => Object.entries(window.localStorage));
+      assert.equal(storage.length, 1);
+      assert.match(storage[0][0], /^pop-carrera-resume:[A-Za-z0-9_-]{32}$/);
+      assert.match(storage[0][1], /^[A-Za-z0-9_-]{43}$/);
+      assert.equal(await page.evaluate(() => window.sessionStorage.length), 0);
     }
     await third.goto(invitation);
     await third.getByLabel("Tu nombre").fill("Tercero de prueba");

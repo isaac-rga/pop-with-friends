@@ -21,6 +21,7 @@
       <p class="lead">Encuéntrate con tu rival en una sala privada. Comparte el enlace solo con la persona que quieres invitar.</p>
       <p class="notice">Cuando ambos hayan cargado el nivel 1 y pulsen Listo, la partida arrancará tras una cuenta común de tres segundos.</p>
       <p id="error" role="alert" hidden></p>
+      <p id="new-room" hidden><a href="carrera.html">Crear una sala nueva</a></p>
       <section id="entry" class="panel" aria-labelledby="entry-title">
         <span class="step" aria-hidden="true">01 / ENCUENTRO</span>
         <h2 id="entry-title">Crea una sala</h2>
@@ -45,10 +46,13 @@
         <button id="ready" type="button" disabled>Listo</button>
         <p id="preparation" class="small" role="status">Cargando el nivel 1…</p>
         <p id="connection" class="small" role="status"></p>
-        <p class="notice">En este prototipo no se recupera el asiento al recargar. Los asientos se conservan hasta que se reinicia la prueba.</p>
+        <p class="notice">Si recargas o pierdes conexión antes de arrancar, puedes recuperar tu asiento durante 60 segundos en este navegador.</p>
       </section>
       <section id="race-game" aria-label="Carrera en curso">
         <p id="race-status" role="status" hidden>Iniciando el nivel 1…</p>
+        <p id="rival-status" role="status" hidden>Rival desconectado</p>
+        <p id="race-connection" role="status" hidden>Se perdió la conexión con la sala. Puedes seguir jugando.</p>
+        <p id="next-room" hidden><a href="carrera.html">Crear una sala nueva</a></p>
       </section>
       <noscript><p>Activa JavaScript para crear o abrir una sala. Puedes seguir usando los enlaces de navegación.</p></noscript>
       <footer>Primero encontrarnos. Después, correr juntos. <a href="./#roadmap">Ver el plan de desarrollo →</a></footer>

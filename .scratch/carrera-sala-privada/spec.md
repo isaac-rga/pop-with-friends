@@ -1,8 +1,8 @@
 # Carrera: Sala privada y arranque del nivel 1
 
-**Status: draft**
+**Status: verificado en local; aceptación privada pendiente**
 
-Borrador para revisión en el chat principal. Sintetiza las decisiones de producto que Isaac aprobó en tres rondas; no autoriza implementar, instalar herramientas, crear tickets, publicar ramas, abrir PR ni desplegar. Las superficies de prueba que se proponen aquí también quedan visibles para esa revisión. El estado de borrador prevalece sobre el estado de preparación que sugiere la plantilla general de `to-spec`.
+Isaac aprobó las decisiones funcionales recogidas aquí y su implementación local. El [tracker](README.md) registra el avance de cada entrega. La [aceptación privada](../../docs/agents/carrera-private-acceptance.md) conserva los requisitos y pasos de verificación del sitio.
 
 Base examinada: `chore/matt-pocock-skills`, commit `597e2a95aded8f184ad17e23709585eb9dbf8534`. Se usa el vocabulario del [glosario](../../GLOSSARY.md) y las convenciones del [tracker local](../../docs/agents/issue-tracker.md).
 
@@ -22,7 +22,7 @@ Antes del arranque, una recarga o desconexión cancelará la cuenta regresiva, s
 
 Después del arranque, el participante que siga conectado podrá continuar y verá **«Rival desconectado»** si pierde a su rival. No habrá recuperación de una partida en marcha. Cada Sala permitirá un solo arranque: ese enlace no servirá para correr otra vez y una nueva carrera requerirá una Sala nueva.
 
-La prueba futura se hará con dos usuarios ya autorizados en ChatGPT Sites privado, conservando la audiencia. La diferencia observable entre sus arranques deberá ser **≤500 ms**. Este borrador no afirma que esa prueba ya se haya ejecutado.
+La prueba futura se hará con dos usuarios ya autorizados en ChatGPT Sites privado, conservando la audiencia. La diferencia observable entre sus arranques deberá ser **≤500 ms**. La prueba en el sitio privado sigue pendiente.
 
 ## User Stories
 
@@ -66,7 +66,7 @@ Estas son decisiones funcionales acordadas y restricciones de integración, no u
 - La entrada a Carrera parte de la portada y mantiene disponible el juego individual. La ruta concreta y el diseño de controles quedan por determinar.
 - La invitación se comparte de forma privada. No se crea un directorio público de Salas.
 - ChatGPT Sites sigue privado y conserva su audiencia. La prueba usa dos usuarios que ya estén autorizados; este trabajo no concede accesos.
-- La privacidad del hosting y la pertenencia a una Sala son controles distintos. Poder abrir el sitio o escribir un nombre no demuestra por sí solo la titularidad de un asiento. El mecanismo de invitación y recuperación debe resolver esa pertenencia sin añadir registro; su diseño técnico sigue abierto.
+- La privacidad del hosting y la pertenencia a una Sala son controles distintos. Poder abrir el sitio o escribir un nombre no demuestra por sí solo la titularidad de un asiento. El mecanismo de invitación y recuperación debe resolver esa pertenencia sin añadir registro; la variante para el sitio privado sigue abierta.
 
 ### Preparación y arranque
 
@@ -93,15 +93,15 @@ La coordinación deberá distinguir una cuenta cancelada de una vigente y una Sa
 
 ## Testing Decisions
 
-**Estado: plan de verificación propuesto para revisión; ninguna prueba de esta funcionalidad se ha ejecutado ni se informa como aprobada.**
+**Estado:** las pruebas HTTP y Chromium en loopback verifican el corte local. Los criterios que requieren el entorno privado corresponden al ticket 06.
 
-### Superficies propuestas
+### Superficies de verificación
 
-Se propone observar el flujo completo por la interfaz pública del sitio: portada, Sala, estados de carga/Listo/cuenta y arranque del juego en dos navegadores. Es la superficie principal de aceptación; evita hacer depender los criterios de objetos privados del motor o de un proveedor concreto.
+La superficie principal de aceptación es la interfaz pública del sitio, desde la portada hasta el nivel jugable en dos navegadores. La prueba local observa la Sala, los estados de carga, Listo, la cuenta y el arranque.
 
 Para el límite de 500 ms se necesitará evidencia adicional de los dos arranques observables. Debe fijarse qué evento significa «el nivel ya empezó y admite jugar», cómo se comparan los instantes y con qué incertidumbre, distinguiéndolos de la carga de recursos, del final visual de la cuenta o de la emisión de un mensaje de inicio. La instrumentación es evidencia de la prueba, no un cronómetro competitivo para el jugador.
 
-El paso de 60 segundos y las interrupciones se verificarán a través de sus efectos en la Sala. La estrategia de pruebas podrá necesitar control del tiempo o de la conexión, pero no se selecciona todavía runner, transporte ni implementación de esa capacidad. Si una prueba no puede reproducirse con las herramientas disponibles, se registrará esa limitación sin sustituirla por un resultado supuesto.
+La prueba local controla el reloj del servidor para comprobar el límite de 60 segundos por HTTP. Chromium reproduce las recargas y cortes de conexión y observa sus efectos en la Sala. La aceptación privada repite las comprobaciones en la ruta real.
 
 ### Criterios de aceptación
 
@@ -122,9 +122,9 @@ El paso de 60 segundos y las interrupciones se verificarán a través de sus efe
 
 ### Evidencia y límites
 
-El repositorio no tiene un comando de tests ni typecheck configurado. El antecedente disponible es la revisión del arranque individual y el plan de aceptación manual del sitio, no pruebas automatizadas de Salas. Añadir herramientas o infraestructura no forma parte de redactar esta especificación.
+La [guía local](../../docs/agents/carrera-prototype.md) documenta cómo repetir las pruebas de Sala y la medición del primer paso jugable. Los límites de la reserva se prueban por HTTP con reloj controlado y el regreso dentro de la reserva se prueba en Chromium.
 
-La prueba futura deberá registrar el SHA de código, la versión del sitio privado y sus comprobaciones según la guía de integración. Este borrador no despliega ni prueba esa versión y no promete sincronización ≤500 ms bajo cualquier red o equipo: ese es el umbral que deberá demostrarse en la prueba acordada de dos navegadores.
+La prueba futura deberá registrar el SHA de código, la versión del sitio privado y sus comprobaciones según la guía de integración. El umbral de ≤500 ms se verifica de nuevo en los dos navegadores de la prueba privada.
 
 ## Out of Scope
 
@@ -136,7 +136,7 @@ La prueba futura deberá registrar el SHA de código, la versión del sitio priv
 - Recuperación de una partida después de arrancar, revancha en la misma Sala o recuperación de asiento en otro navegador/dispositivo.
 - Tercer jugador, cuentas adicionales dentro del juego, matchmaking y listado público de Salas.
 - Cambios del gameplay individual, del roadmap, de audiencia o permisos de ChatGPT Sites, o del hosting existente.
-- Elección o contratación de servicios, implementación de red, instalación de herramientas, tickets de implementación, PR, push y despliegue dentro de este trabajo de especificación.
+- Elección o contratación de servicios y despliegue al sitio privado durante la verificación local.
 
 El motor tiene un reloj de campaña existente. Este corte no lo convierte en un cronómetro competitivo ni introduce reglas nuevas de tiempo, muerte o victoria.
 
@@ -144,7 +144,7 @@ El motor tiene un reloj de campaña existente. Este corte no lo convierte en un 
 
 ### Implicaciones comprobadas en el repositorio
 
-Estas referencias describen la base examinada y explican los riesgos de integración; no fijan la ubicación futura del código.
+Estas referencias describen el punto de partida, en el commit base indicado arriba.
 
 - **Sitio estático y ausencia de estado de Sala:** el [manifiesto del proyecto](../../package.json) sirve el sitio mediante `http-server`; no existe implementación propia de Sala, presencia o red entre jugadores. La persistencia del [plan](../../index.html#validation) solo guarda marcas manuales locales. Se necesitará coordinar estado entre dos clientes, pero no se ha elegido cómo.
 - **Arranque local del motor:** la [entrada del juego](../../jugar.html) registra Boot, Preloader, Title y Game. El [preloader](../../src/Preloader.js) muestra Press to Start y espera una entrada local; [Title](../../src/Title.js) también puede intervenir antes de Game. La adaptación para Carrera deberá alcanzar el arranque automático manteniendo el juego individual.
@@ -154,18 +154,6 @@ Estas referencias describen la base examinada y explican los riesgos de integrac
 - **Sala y habitación:** el [glosario](../../GLOSSARY.md) distingue la Sala privada de la habitación del palacio. Los identificadores `room` del [constructor de nivel](../../src/LevelBuilder.js) corresponden al mapa; no son pertenencia multijugador. El shadow existente en Game es un personaje del nivel, no un Ghost de red.
 - **Roadmap conservado:** el [milestone 01](../../index.html#roadmap) sigue incluyendo el Ghost y una carrera de prueba completa como trabajo por construir. Este documento delimita un primer corte de Sala y arranque; no da por terminado ese milestone ni cambia el orden Carrera antes de Cooperativo.
 
-### Implementación todavía abierta
+### Pendiente en el entorno privado
 
-- Infraestructura y protocolo para el estado compartido de Sala, presencia, reservas y arranque único; compatibilidad con el sitio privado actual. No hay proveedor elegido ni autorización para provisionar o publicar servicios.
-- Mecanismo de invitación, pertenencia de los dos asientos y recuperación en el mismo navegador. La privacidad del hosting no sustituye la validación de pertenencia a la Sala, y un nombre visible no es autenticación.
-- Detección de pérdida de conexión, evento y reloj que delimitan los 60 segundos, y tratamiento de eventos que coinciden con el instante de arranque. La definición deberá preservar las reglas prearranque y posarranque acordadas.
-- Forma de precargar el nivel y mantenerlo sin jugar, integración de Listo/cuenta con el motor y conservación de la identidad de Sala a través de la navegación.
-- Valores concretos y control de condiciones equivalentes para los dos clientes, sin permitir que ajustes independientes de URL rompan esa equivalencia.
-- Definición reproducible del arranque observable y del método de comparación ≤500 ms, incluida su incertidumbre, además de la combinación de navegadores que se usará en la prueba.
-- Mensajes y presentación para cargas fallidas, Sala llena/cerrada o enlace ya usado, sin ampliar los estados funcionales acordados ni permitir otro arranque.
-
-### Pendientes para la revisión con Isaac
-
-No se detecta una pregunta de producto que impida redactar este borrador con las decisiones recibidas. Quedan por revisar la fidelidad del texto y las superficies de prueba propuestas. Las cuestiones técnicas anteriores deberán resolverse y documentarse antes de implementar o declarar aceptación; no se han rellenado con decisiones supuestas.
-
-No se crearon tickets de implementación ni ADR de infraestructura. La condición actual del archivo es borrador local para revisión, sin resultados de pruebas de la funcionalidad.
+La implementación local usa un servidor Node en memoria. Falta confirmar una ruta privada con acceso compartido a un backend y repetir allí la aceptación con dos usuarios ya autorizados. La privacidad del sitio y la pertenencia a la Sala son controles distintos. El [guion de aceptación](../../docs/agents/carrera-private-acceptance.md) especifica qué verificar, cómo medir y qué evidencia registrar.

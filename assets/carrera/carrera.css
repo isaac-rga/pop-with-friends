@@ -62,3 +62,5 @@ footer a { display: inline-block; margin-top: 8px; }
   clip-path: inset(50%);
   pointer-events: none;
 }
+
+.player-name { display: block; }
