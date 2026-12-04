@@ -382,6 +382,8 @@ function preloadLevel(directGhost) {
       }
     }
   };
+  directConsent.checked = false;
+  directConsent.disabled = false;
   element("direct-ghost").hidden = !trial;
   ghost = createGhostExchange(frame, client.exchangeGhost, element("rival-room"), (intermittent) => {
     if (visualIntermittent !== intermittent) {
