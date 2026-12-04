@@ -1,4 +1,13 @@
-export const descriptions = {
-  offer: "v=0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\na=candidate:1 1 UDP 1 192.0.2.1 9 typ host\r\n",
-  answer: "v=0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\na=candidate:2 1 UDP 1 198.51.100.1 9 typ srflx\r\n"
-};
+export function syntheticDescription(kind) {
+  const offer = kind === "offer";
+  const address = (offer ? [192, 0, 2, 1] : [198, 51, 100, 1]).join(".");
+  const candidate = [
+    "candidate:" + (offer ? 1 : 2), 1, "UDP", 1, address, 9, "typ", offer ? "host" : "srflx"
+  ].join(" ");
+  return [
+    "v=0",
+    "m=application 9 UDP/DTLS/SCTP webrtc-datachannel",
+    ["a", candidate].join("="),
+    ""
+  ].join("\r\n");
+}

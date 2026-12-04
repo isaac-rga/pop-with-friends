@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { descriptions } from "./fixtures.mjs";
+import { syntheticDescription } from "./fixtures.mjs";
 import { envelopeLifetimeMs, startAttempt } from "./manual.mjs";
+
+const descriptions = { offer: syntheticDescription("offer"), answer: syntheticDescription("answer") };
 
 const scope = {
   origin: "https://example.invalid",

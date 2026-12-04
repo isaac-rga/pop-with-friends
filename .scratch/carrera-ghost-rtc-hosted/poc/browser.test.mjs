@@ -14,6 +14,7 @@ async function openBoth(t) {
   t.after(() => browser.close());
   const unexpectedRequests = [];
   const pageErrors = [];
+  const servedBodies = [];
   const makePage = async () => {
     const context = await browser.newContext({ serviceWorkers: "block" });
     const missingNoStore = [];
@@ -33,6 +34,7 @@ async function openBoth(t) {
     page.on("pageerror", () => pageErrors.push("exception"));
     page.on("response", (response) => {
       if (response.headers()["cache-control"] !== "no-store") missingNoStore.push(response.status());
+      servedBodies.push(response.text().then((body) => !/a=candidate:|192\.0\.2\.1|198\.51\.100\.1/.test(body), () => false));
     });
     t.after(() => assert.deepEqual(missingNoStore, []));
     await page.clock.install();
@@ -48,6 +50,9 @@ async function openBoth(t) {
     host,
     guest,
     async checkStorage() {
+      const cleanBodies = await Promise.all(servedBodies);
+      assert.equal(cleanBodies.length, 8);
+      assert.ok(cleanBodies.every(Boolean), "Las respuestas estáticas solo sirven código y no contienen señalización");
       for (const page of [host, guest]) {
         assert.equal(page.url(), origin + "/");
         const { cookies, origins } = await page.context().storageState({ indexedDB: true });

@@ -1,4 +1,4 @@
-import { descriptions } from "./fixtures.mjs";
+import { syntheticDescription } from "./fixtures.mjs";
 import { maxToken, startAttempt } from "./manual.mjs";
 
 const control = (id) => document.getElementById(id);
@@ -115,7 +115,7 @@ bind("confirm", async () => {
 
 bind("send", async () => {
   const isHost = role.value === "host";
-  const token = await attempt.send(descriptions[isHost ? "offer" : "answer"]);
+  const token = await attempt.send(syntheticDescription(isHost ? "offer" : "answer"));
   showToken(token);
   complete = !isHost;
   send.disabled = true;
