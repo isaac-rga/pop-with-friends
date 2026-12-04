@@ -301,6 +301,10 @@ async function checkGhostWallSweep(observer, runner) {
       return drawn;
     }
 
+    function fallsBack(from, to) {
+      return replay([from, to])[1].x === to.x;
+    }
+
     const game = Phaser.GAMES[0];
     const { level } = game.state.getCurrentState();
     const ghost = game.world.children.find((sprite) => sprite.name === "Carrera Ghost");
@@ -323,19 +327,19 @@ async function checkGhostWallSweep(observer, runner) {
       intervals: deltas.length,
       stationary: deltas.filter((dx) => dx === 0).length,
       maxStep: Number(Math.max(...deltas).toFixed(2)),
-      inside: canTraverse({ ...edge, x: 270 }, { ...edge, x: 273 }),
-      crossesEdge: canTraverse(edge, { ...edge, x: 292 }),
-      crossesSolid: canTraverse(solid, { ...solid, x: 76 }),
-      entersWall: canTraverse({ ...solid, x: 48 }, { ...solid, x: 54 }),
+      interiorInterpolates: !fallsBack({ ...edge, x: 270 }, { ...edge, x: 273 }),
+      edgeFallsBack: fallsBack(edge, { ...edge, x: 292 }),
+      solidFallsBack: fallsBack(solid, { ...solid, x: 76 }),
+      wallInteriorFallsBack: fallsBack({ ...solid, x: 48 }, { ...solid, x: 54 }),
       gateClosed: observerGate.state === PrinceJS.Tile.Gate.STATE_CLOSED,
-      blockedGateFallsBack: replay([gate, afterGate])[1].x === afterGate.x
+      blockedGateFallsBack: fallsBack(gate, afterGate)
     };
   }, poses);
   console.log(JSON.stringify({ check: "ghost-wall-sweep", room: 20, inputs: poses.map(({ x, frame }) => [x, frame]), ...result }));
   assert.equal(result.stationary, 0, "Ghost must keep moving along the clear row above the wall");
   assert(result.maxStep <= 3.5, "Ghost must draw positions between running observations");
-  assert(result.inside && !result.crossesEdge, "The full Shadow Man frame must stay within the Habitación");
-  assert(!result.crossesSolid && !result.entersWall, "The solid wall must still block interpolation");
+  assert(result.interiorInterpolates && result.edgeFallsBack, "The full Shadow Man frame must stay within the Habitación");
+  assert(result.solidFallsBack && result.wallInteriorFallsBack, "The solid wall must still block interpolation");
   assert(result.gateClosed && result.blockedGateFallsBack, "The observer's closed gate must use the latest observation");
 }
 

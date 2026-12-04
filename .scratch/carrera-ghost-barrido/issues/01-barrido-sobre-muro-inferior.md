@@ -1,6 +1,6 @@
 # Evitar los tirones del Ghost al correr sobre el muro inferior
 
-Status: in-progress
+Status: resolved
 Blocked by: None
 
 Base `fix/carrera-nivel1-carga` en `81190e8b9d2dfa9e49dac77eb88982bde5a01103`. Rama `fix/carrera-ghost-barrido-muro`.
@@ -31,6 +31,8 @@ La comparación se ejecutó en Chromium 156.0.8078.79 en Cloud. El informe de Is
 Node 24.22.3, Playwright 1.62.1 disponible en Cloud y Miniflare 4.20260730.0 instalado fuera del checkout con `--ignore-scripts`.
 
 ```sh
+npm install --prefix /tmp/carrera-ghost-verification-tools --ignore-scripts --no-audit --no-fund \
+  --save-exact miniflare@4.20260730.0
 export NODE_PATH=/tmp/carrera-ghost-verification-tools/node_modules:/opt/codex/runtimes/codex-primary-runtime/dependencies/node/node_modules
 export CHROMIUM_PATH=/usr/bin/chromium
 npm test
@@ -52,3 +54,9 @@ cd "$base_dir"
 npm run build:sites
 CARRERA_CANVAS=1 node test/carrera-start-browser.cjs --sites-worker --ghost-sweep
 ```
+
+## Comments
+
+- `f998245e43e12142ef5538a985a12977d618a964` contiene la corrección. La revisión de alcance confirmó que el cambio solo afecta al barrido cuando el Ghost queda enteramente por encima de la fila sólida. A partir de la revisión de estándares, la prueba comprueba la pose de salida de la línea de tiempo para el muro, la reja y el borde.
+- Pasaron `npm test` (41/41), `npm run build:sites`, `npm run test:sites:worker` (2/2) y la regresión enfocada en Chromium. La misma regresión en la base falló con los 47 intervalos sin avance esperados.
+- Pasó `npm run test:sites:browser` con `CARRERA_CANVAS=1` y `CARRERA_TRIALS=1` sobre el mismo Worker corregido. Cubrió interpolación, cambios de Habitación, saltos, reintentos, carga y desconexión. La regresión enfocada se repitió tras el ajuste de las aserciones de revisión.
