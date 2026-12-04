@@ -333,12 +333,14 @@ test("the room preserves the first local mark per seat and shares it only with p
   assert.equal(first.body.elapsedMs, 1200);
   assert.deepEqual(first.body.members.map(({ markMs }) => markMs), [350, undefined]);
   assert.deepEqual(await host("finish", 0, { markMs: 450 }), first);
-  const second = await guest("finish", 0, { markMs: 1049.5 });
+  const second = await guest("unavailable", 0, { markMs: 1049.5 });
   assert.equal(second.status, 200);
   assert.deepEqual(second.body.members.map(({ markMs }) => markMs), [350, 1049.5]);
+  assert.equal(second.body.members[1].connected, false);
+  assert.equal((await guest("finish", 0, { markMs: 1100 })).status, 410);
+  assert.equal((await host()).body.members[1].markMs, 1049.5);
 
-  await host("unavailable");
-  assert.equal((await guest()).body.members[0].markMs, 350);
+  assert.equal((await host("unavailable")).body.members[0].markMs, 350);
   assert.equal((await host("finish", 0, { markMs: 800 })).status, 410);
   const outsider = member("A".repeat(43));
   for (const response of [await outsider(), await outsider("finish", 0, { markMs: 300 })]) {

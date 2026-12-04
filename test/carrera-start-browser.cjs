@@ -269,7 +269,8 @@ async function checkRaceClock(host, guest) {
     element.contentWindow.Phaser.GAMES[0].state.getCurrentState().pressButtonToNext), false);
   assert.equal(await frame.evaluate((element) => element.contentWindow.finishSignals), 0);
   await host.keyboard.press("Shift+l");
-  assert.equal(await frame.evaluate((element) => element.contentWindow.Phaser.GAMES[0].state.getCurrentState().level.number), 1);
+  assert.equal(await frame.evaluate((element) =>
+    element.contentWindow.Phaser.GAMES[0].state.getCurrentState().level.number), 1);
   assert.deepEqual(exitRequests, []);
 
   const tab = await host.context().newPage();
@@ -453,8 +454,43 @@ async function checkRaceFinish(host, guest) {
   assert.equal(await frame.evaluate(() => Phaser.GAMES[0].state.getCurrentState().level.number), 1);
   assert.equal(await frame.evaluate(() => PrinceJS.currentLevel), 1);
   assert.deepEqual(requests.map((pathname) => pathname.split("/").at(-1)), ["finish", "finish"]);
-  console.log(JSON.stringify({ check: "level-one-finish", route: new URL(host.url()).pathname, mark,
-    reportedMs: reports[0].markMs, retry: true, rivalRunning: true, campaignTransitionBlocked: true }));
+  process.stdout.write(JSON.stringify({ check: "level-one-finish", route: new URL(host.url()).pathname, mark,
+    reportedMs: reports[0].markMs, retry: true, rivalRunning: true, campaignTransitionBlocked: true }) + "\n");
+}
+
+async function finishThenLeave(host, guest) {
+  const iframe = await guest.locator("[data-carrera-level]").elementHandle();
+  const frame = await iframe.contentFrame();
+  const releaseReport = Promise.withResolvers();
+  const finishRoute = "**/api/carrera/room/finish";
+  await guest.route(finishRoute, async (route) => {
+    await releaseReport.promise;
+    await route.abort().catch(() => {});
+  });
+  try {
+    const [request] = await Promise.all([
+      guest.waitForRequest(finishRoute), climbLevelOneExit(guest, frame)
+    ]);
+    await guest.getByText("Esperando al rival", { exact: true }).waitFor();
+    const { markMs } = request.postDataJSON();
+    const [response] = await Promise.all([
+      host.waitForResponse(async (response) => {
+        if (!response.ok() || !response.url().endsWith("/api/carrera/room")) {
+          return false;
+        }
+        const { members } = await response.json();
+        return members[1].connected === false;
+      }),
+      guest.getByRole("link", { name: "Crear una sala nueva", exact: true }).click()
+    ]);
+    const { members } = await response.json();
+    assert.equal(members[1].markMs, markMs);
+    await host.getByText("Rival desconectado", { exact: true }).waitFor();
+    process.stdout.write(JSON.stringify({ check: "finish-then-leave", pendingMarkPreserved: true }) + "\n");
+  } finally {
+    releaseReport.resolve();
+    await guest.unroute(finishRoute);
+  }
 }
 
 async function checkSoloFinish(browser, base) {
@@ -470,7 +506,7 @@ async function checkSoloFinish(browser, base) {
     assert.deepEqual(await climbLevelOneExit(page, page.mainFrame()), [{ number: 1, action: "climbstairs" }]);
     await page.keyboard.press("Enter");
     await page.waitForFunction(() => PrinceJS.currentLevel === 2);
-    console.log(JSON.stringify({ check: "solo-level-one-exit", advancedTo: 2 }));
+    process.stdout.write(JSON.stringify({ check: "solo-level-one-exit", advancedTo: 2 }) + "\n");
   } finally {
     await page.close();
   }
@@ -680,7 +716,10 @@ async function run() {
       }
       const base = runtime ? runtime.base : `http://127.0.0.1:${server.address().port}${basePath}/`;
       try {
-        await pair(browser, base, checkRaceFinish, { configureHost: spawnAtLevelOneExit });
+        await pair(browser, base, async (host, guest) => {
+          await checkRaceFinish(host, guest);
+          await finishThenLeave(host, guest);
+        }, { configureHost: spawnAtLevelOneExit, configureGuest: spawnAtLevelOneExit });
         await checkSoloFinish(browser, base);
         await pair(browser, base, checkRaceClock);
         await pair(browser, base, checkRaceRetry);

@@ -17,6 +17,16 @@ const COUNTDOWN_MS = 3000;
 const AVAILABILITY_MS = 1500;
 const RESERVATION_MS = 60000;
 
+function recordMark(room, member, markMs) {
+  if (!room.started) {
+    throw new RoomError(409, "race_not_started", "La carrera todavía no arrancó.");
+  }
+  if (!Number.isFinite(markMs) || markMs < 0 || markMs > Number.MAX_SAFE_INTEGER) {
+    throw new RoomError(400, "invalid_mark", "Envía una marca válida en milisegundos.");
+  }
+  member.markMs ??= markMs;
+}
+
 // Shared room transitions. The caller owns persistence and the clock.
 export class Rooms {
   constructor(now, token = randomToken) {
@@ -116,6 +126,9 @@ export class Rooms {
       throw new RoomError(401, "not_a_member", "La reserva de tu asiento venció.");
     }
     if (action === "unavailable") {
+      if (member.connected && markMs !== undefined) {
+        recordMark(room, member, markMs);
+      }
       this.disconnect(room, member, now);
       return this.view(room, now);
     }
@@ -126,13 +139,7 @@ export class Rooms {
       throw new RoomError(409, "resume_required", "Vuelve a conectar con tu asiento reservado.");
     }
     if (action === "finish") {
-      if (!room.started) {
-        throw new RoomError(409, "race_not_started", "La carrera todavía no arrancó.");
-      }
-      if (!Number.isFinite(markMs) || markMs < 0 || markMs > Number.MAX_SAFE_INTEGER) {
-        throw new RoomError(400, "invalid_mark", "Envía una marca válida en milisegundos.");
-      }
-      member.markMs ??= markMs;
+      recordMark(room, member, markMs);
     }
     member.availableUntil = now + AVAILABILITY_MS;
     if (room.started) {

@@ -83,7 +83,7 @@ async function api(request, url, env) {
       const { invitation } = await readBody(request, ["invitation"]);
       return json(await rooms.resume(invitation, token));
     }
-    if (action === "finish") {
+    if (action === "finish" || (action === "unavailable" && request.headers.has("content-type"))) {
       const { markMs } = await readBody(request, ["markMs"]);
       return json(await rooms.snapshot(token, action, { markMs }));
     }

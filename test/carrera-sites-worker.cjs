@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const { setTimeout: wait } = require("node:timers/promises");
 const { openRuntime } = require("./support/sites-runtime.cjs");
 
-test("two workerd Workers use shared D1 to claim seats, commit one start, preserve marks and prune rooms", { timeout: 30000 }, async (t) => {
+test("two Workers share seat claims, starts, finish marks and expiration in D1", { timeout: 30000 }, async (t) => {
   const { mf, db, base, close } = await openRuntime({ dual: true });
   t.after(close);
   const a = await mf.getWorker("first");
@@ -64,6 +64,9 @@ test("two workerd Workers use shared D1 to claim seats, commit one start, preser
   const activeHost = await resumed.json();
   assert.equal((await call(a, "room", { token: host.memberToken })).status, 401);
   assert.equal(activeHost.resumeToken, host.resumeToken);
+  const earlyMark = await call(a, "room/unavailable", { body: { markMs: 350 }, token: activeHost.memberToken });
+  assert.equal(earlyMark.status, 409);
+  assert.equal((await earlyMark.json()).code, "race_not_started");
 
   await Promise.all([snapshot(a, activeHost, "room/loaded", "POST"), snapshot(b, guest, "room/loaded", "POST")]);
   const ready = await Promise.all([
@@ -108,7 +111,9 @@ test("two workerd Workers use shared D1 to claim seats, commit one start, preser
     report(b, activeHost, 50000), report(a, activeHost, 60000),
     report(a, guest, 51049.5), report(b, guest, 51250)
   ]);
-  for (const reply of replies) assert.equal(reply.status, 200);
+  for (const reply of replies) {
+    assert.equal(reply.status, 200);
+  }
   const reported = await Promise.all(replies.map((reply) => reply.json()));
   const guestMark = reported[2].members[1].markMs;
   assert([51049.5, 51250].includes(guestMark));

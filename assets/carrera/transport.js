@@ -91,6 +91,10 @@ export function createRoomClient() {
     reportMark(markMs) {
       return request("room/finish", { method: "POST", body: { markMs } });
     },
+    leave(markMs) {
+      const body = markMs === undefined ? undefined : { markMs };
+      return request("room/unavailable", { method: "POST", keepalive: true, body });
+    },
     snapshot() {
       return request("room");
     }

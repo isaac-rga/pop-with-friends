@@ -126,7 +126,7 @@ function createPrototypeServer({ basePath = "", now = () => performance.now() } 
         json(response, 200, rooms.resume(invitation[1], token));
       } else if ((request.method === "GET" && pathname === "/api/carrera/room") ||
           (request.method === "POST" && action)) {
-        if (action === "finish") {
+        if (action === "finish" || (action === "unavailable" && request.headers["content-type"] !== undefined)) {
           const { markMs } = await readFields(request, ["markMs"]);
           json(response, 200, rooms.snapshot(token, action, { markMs }));
         } else {

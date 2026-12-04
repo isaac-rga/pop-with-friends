@@ -44,7 +44,7 @@ function sampleClock(room, sentAt) {
   }
 }
 
-function readElapsedTime(now) {
+function sampleElapsedMs(now) {
   elapsedMs = Math.max(elapsedMs, now - clockDeparture);
   return elapsedMs;
 }
@@ -62,7 +62,7 @@ function startClock() {
     if (markMs !== undefined) {
       return;
     }
-    const display = formatRaceTime(readElapsedTime(now));
+    const display = formatRaceTime(sampleElapsedMs(now));
     if (clock.textContent !== display) {
       clock.textContent = display;
     }
@@ -76,7 +76,7 @@ function finishRace() {
   if (!started || markMs !== undefined) {
     return;
   }
-  markMs = readElapsedTime(performance.now());
+  markMs = sampleElapsedMs(performance.now());
   element("race-time").hidden = true;
   element("race-mark-time").textContent = formatRaceTime(markMs);
   element("race-mark").hidden = false;
@@ -334,7 +334,8 @@ window.addEventListener("pagehide", () => {
   leaving = true;
   window.clearTimeout(timer);
   if (frame) {
-    client.updatePreparation("unavailable", true).catch(() => {});
+    // Keep a just-recorded mark even if departure overtakes its regular report.
+    client.leave(markSaved ? undefined : markMs).catch(() => {});
   }
 });
 // A pasted invitation can change only the fragment. Reinitialize the page rather
