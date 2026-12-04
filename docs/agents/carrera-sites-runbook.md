@@ -23,6 +23,8 @@ CHROMIUM_PATH=/usr/bin/chromium npm run test:sites:browser
 
 La prueba Worker lanza dos servicios workerd que usan la misma D1 de Miniflare. Aplica las [migraciones D1](../../drizzle) y verifica competencia por el asiento, cuota de creación, pulsaciones simultáneas, recuperación, arranque único, caducidad y purga. La suite Chromium abre dos contextos nuevos sin sesión, cabeceras de identidad ni cookies del Site. Prueba el artefacto con D1 local y mide el primer paso jugable, según la [metodología](carrera-prototype.md#medición-local-del-arranque). También ejecuta la regresión del tercer participante y de Jugar individual. `npm test` y `npm run prototype` siguen usando el adaptador Node en memoria.
 
+Las Salas nuevas de Sites guardan la activación del Ghost interpolado en el estado de la Sala. Las Salas anteriores conservan su configuración. Chromium usa el Worker generado con TLS local y verifica posiciones entre poses observadas, la apariencia de Shadow Man, la silueta de respaldo y la caducidad visual sin detener el Cronómetro. El indicador de transporte de Sites muestra HTTPS. El experimento WebRTC usa únicamente [el servidor local](carrera-prototype.md).
+
 ## Controles y caducidad
 
 - La portada y Carrera son públicas. Los POST exigen el origen exacto del Site y las peticiones de la API omiten cookies. Cada asiento se autoriza con su propia credencial. Los nombres de pantalla se devuelven solo al crear o reclamar un asiento o al presentar la credencial del participante. La API no ofrece un directorio.

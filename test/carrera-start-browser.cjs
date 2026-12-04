@@ -11,6 +11,7 @@ const {
   waitForGhost
 } = require("./support/carrera-ghost.cjs");
 const useSitesWorker = process.argv.includes("--sites-worker");
+const sitesRuntime = useSitesWorker ? require("./support/sites-runtime.cjs") : null;
 const useHosted = process.argv.includes("--hosted");
 const ghostOnly = process.argv.includes("--ghost");
 const hostName = "Anfitrión de prueba";
@@ -23,8 +24,9 @@ async function takeSeat(page, name, button) {
 }
 
 async function pair(browser, base, check, { configureHost, configureGuest, hosted } = {}) {
-  const first = await browser.newContext();
-  const second = await browser.newContext();
+  const contextOptions = { ignoreHTTPSErrors: useSitesWorker }; // These fixtures fetch from local Miniflare.
+  const first = await browser.newContext(contextOptions);
+  const second = await browser.newContext(contextOptions);
   try {
     for (const context of [first, second]) {
       await context.addInitScript(() => {
@@ -80,6 +82,15 @@ async function pair(browser, base, check, { configureHost, configureGuest, hoste
     }
     await guest.goto(invitation.href);
     await takeSeat(guest, guestName, "Entrar a la sala");
+    if (useSitesWorker) {
+      assert.equal(invitation.protocol, "https:");
+      for (const page of [host, guest]) {
+        assert.deepEqual(await page.context().cookies(), []);
+        assert(await page.locator("#ghost-transport-mode").isVisible());
+        assert.equal(await page.locator("#ghost-transport-mode").textContent(), "HTTPS");
+        assert.equal(await page.getByRole("checkbox", { name: /WebRTC/ }).count(), 0);
+      }
+    }
     if (hosted) {
       for (const page of [host, guest]) {
         const roster = page.getByRole("list", { name: "Jugadores" });
@@ -1127,7 +1138,9 @@ async function run() {
   const target = useHosted ? hostedURL() : null;
   const diagnostics = target && hostedDiagnostics(target.base);
   const browser = await chromium.launch({
-    executablePath: process.env.CHROMIUM_PATH || "/usr/bin/chromium", headless: true, args: ["--no-sandbox"]
+    executablePath: process.env.CHROMIUM_PATH || "/usr/bin/chromium", headless: true,
+    args: ["--no-sandbox", ...(sitesRuntime?.sitesChromiumArgs ?? []),
+      ...(process.env.CARRERA_CANVAS === "1" ? ["--disable-webgl"] : [])]
   });
   try {
     process.stdout.write(JSON.stringify({ chromium: browser.version(), node: process.version }) + "\n");
@@ -1137,7 +1150,7 @@ async function run() {
       return;
     }
     for (const basePath of useSitesWorker ? [""] : ["", "/pop-with-friends"]) {
-      const runtime = useSitesWorker ? await require("./support/sites-runtime.cjs").openRuntime() : null;
+      const runtime = await sitesRuntime?.openRuntime({ https: true });
       const server = runtime ? null : createPrototypeServer({ basePath });
       if (server) {
         await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -1146,8 +1159,11 @@ async function run() {
       try {
         await pair(browser, base, async (host, guest) => {
           await startRace(host, guest);
-          await checkGhost(host, guest);
-          await checkGhost(guest, host);
+          const first = await checkGhost(host, guest, useSitesWorker);
+          const second = await checkGhost(guest, host, useSitesWorker);
+          if (useSitesWorker) {
+            assert(first + second > 0, "The Sites Worker must draw movement between observed poses");
+          }
         });
         await pair(browser, base, async (host, guest) => {
           await startRace(host, guest);
@@ -1155,7 +1171,7 @@ async function run() {
         }, { configureHost: (page) => spawnInRoom(page, 20, 18), configureGuest: (page) => spawnInRoom(page, 20, 17) });
         await pair(browser, base, async (host, guest) => {
           await startRace(host, guest);
-          await checkGhostJumps(host, guest);
+          await checkGhostJumps(host, guest, useSitesWorker);
         }, { configureHost: (page) => spawnInRoom(page, 7, 4), configureGuest: (page) => spawnInRoom(page, 7, 3) });
         await pair(browser, base, async (host, guest) => {
           await startRace(host, guest);

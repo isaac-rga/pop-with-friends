@@ -365,18 +365,19 @@ async function refresh() {
   }
 }
 
-function preloadLevel(directGhost) {
+function preloadLevel({ directGhost, interpolateGhost }) {
   frame = document.createElement("iframe");
   frame.className = "race-frame preloading";
   frame.title = "Nivel 1 de Carrera";
   frame.tabIndex = -1;
   frame.setAttribute("aria-hidden", "true");
   frame.setAttribute("data-carrera-level", "");
-  const trial = directGhost && {
+  const trial = directGhost === true && {
     role,
     request: client.signalGhost,
     onTransport(mode) {
       element("direct-ghost").hidden = mode === null;
+      element("ghost-transport").hidden = mode === null;
       if (mode) {
         element("ghost-transport-mode").textContent = ghostModes[mode];
       }
@@ -385,6 +386,10 @@ function preloadLevel(directGhost) {
   directConsent.checked = false;
   directConsent.disabled = false;
   element("direct-ghost").hidden = !trial;
+  element("ghost-transport").hidden = !trial && interpolateGhost !== true;
+  if (trial) {
+    directConsent.addEventListener("change", changeDirectConsent);
+  }
   ghost = createGhostExchange(frame, client.exchangeGhost, element("rival-room"), (intermittent) => {
     if (visualIntermittent !== intermittent) {
       visualIntermittent = intermittent;
@@ -435,7 +440,7 @@ element("ready").addEventListener("click", () => {
   }
 });
 
-directConsent.addEventListener("change", async () => {
+async function changeDirectConsent() {
   const accepted = directConsent.checked;
   const connection = consentConnection;
   const error = element("direct-error");
@@ -463,7 +468,7 @@ directConsent.addEventListener("change", async () => {
       directConsent.disabled = false;
     }
   }
-});
+}
 
 function showRoom(result) {
   invitation = result.invitation;
@@ -480,7 +485,7 @@ function showRoom(result) {
   element("entry").hidden = true;
   element("room").hidden = false;
   element("room-title").focus();
-  preloadLevel(result.room.directGhost === true);
+  preloadLevel(result.room);
   timer = window.setTimeout(refresh, 100);
 }
 

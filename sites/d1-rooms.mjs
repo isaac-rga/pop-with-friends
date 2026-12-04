@@ -52,7 +52,7 @@ export class D1Rooms {
     const keys = await issue(2);
     const room = new Rooms(() => 0, (size) => size === 24 ? id : keys.next());
     // Creation and pruning are serialized by D1. The deadline and first heartbeat use DB time.
-    const initial = room.create(name);
+    const initial = room.create(name, { interpolateGhost: true });
     const state = room.state(id);
     const [, inserted, capacity] = await this.database.batch([
       this.expiredRooms(),

@@ -2,6 +2,7 @@
 
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
+const { createHash } = require("node:crypto");
 const { setTimeout: wait } = require("node:timers/promises");
 const { openRuntime } = require("./support/sites-runtime.cjs");
 
@@ -28,6 +29,8 @@ test("two Workers share seat claims, starts, finish marks and expiration in D1",
   const hostResponse = await call(a, "rooms", { body: { name: hostName }, origin: new URL(base).origin });
   assert.equal(hostResponse.status, 201);
   const host = await hostResponse.json();
+  assert.equal(host.room.interpolateGhost, true);
+  assert.equal(host.room.directGhost, undefined);
   const guestName = "Invitado de pruebas";
   const candidates = await Promise.all(Array.from({ length: 6 }, (_, index) =>
     call(index % 2 ? a : b, "join", { body: { name: guestName, invitation: host.invitation } })
@@ -35,6 +38,7 @@ test("two Workers share seat claims, starts, finish marks and expiration in D1",
   assert.equal(candidates.filter((response) => response.status === 201).length, 1);
   assert.equal(candidates.filter((response) => response.status === 409).length, 5);
   const guest = await candidates.find((response) => response.status === 201).json();
+  assert.equal(guest.room.interpolateGhost, true);
   assert.equal((await call(b, "room", { token: host.invitation })).status, 401);
   for (const attempt of [
     call(a, "room"),
@@ -64,10 +68,11 @@ test("two Workers share seat claims, starts, finish marks and expiration in D1",
   const activeHost = await resumed.json();
   assert.equal((await call(a, "room", { token: host.memberToken })).status, 401);
   assert.equal(activeHost.room.directGhost, undefined);
-  const direct = await call(b, "room/direct/consent", {
-    token: activeHost.memberToken, body: { accepted: true, revision: 1 }
-  });
-  assert.equal(direct.status, 404);
+  assert.equal(activeHost.room.interpolateGhost, true);
+  for (const endpoint of ["consent", "poll", "offer", "answer", "ack", "close"]) {
+    const direct = await call(b, "room/direct/" + endpoint, { token: activeHost.memberToken, body: {} });
+    assert.equal(direct.status, 404);
+  }
   assert.equal(activeHost.resumeToken, host.resumeToken);
   const earlyMark = await call(a, "room/unavailable", { body: { markMs: 350 }, token: activeHost.memberToken });
   assert.equal(earlyMark.status, 409);
@@ -114,7 +119,7 @@ test("two Workers share seat claims, starts, finish marks and expiration in D1",
     token: seat?.memberToken, body: { raceId: id, sample }
   });
   const pose = { room: 5, x: 288, y: 67, frame: "kid-10", face: -1 };
-  const observation = { sequence: 3, life: 2, observedMs: laterClock.elapsedMs, pose };
+  const observation = { sequence: 3, life: 2, observedMs: laterClock.elapsedMs - 10, pose };
   assert.equal((await exchange(a, null, observation)).status, 401);
   assert.equal((await exchange(b, guest, observation, "otra-carrera")).status, 409);
   const ghosts = await Promise.all([
@@ -130,14 +135,21 @@ test("two Workers share seat claims, starts, finish marks and expiration in D1",
     assert(ageMs >= 0 && ageMs < 2000);
   }
 
-  const death = { ...observation, sequence: 5, pose: null };
+  assert((await exchange(a, guest, { ...observation, sequence: 12, observedMs: laterClock.elapsedMs + 1000 })).ok);
+  assert((await exchange(a, guest, { ...observation, sequence: 11, pose: { ...pose, face: 1 } })).ok);
+  assert.equal((await (await exchange(b, activeHost, null)).json()).sample.sequence, observation.sequence);
+
+  const death = { ...observation, sequence: 5, observedMs: observation.observedMs + 1, pose: null };
   await exchange(a, guest, death);
   await exchange(b, guest, { ...death, sequence: 6, pose });
   const deadRival = await (await exchange(b, activeHost, null)).json();
   assert.equal(deadRival.sample.pose, null);
   assert.equal(deadRival.sample.sequence, death.sequence);
 
-  const respawn = { ...observation, sequence: 7, life: 3, pose: { ...pose, room: 1, x: 15, frame: "kid-15" } };
+  const respawn = {
+    ...observation, sequence: 7, life: 3, observedMs: observation.observedMs + 2,
+    pose: { ...pose, room: 1, x: 15, frame: "kid-15" }
+  };
   await exchange(b, guest, respawn);
   await exchange(a, guest, death);
   const { sample: { ageMs, ...liveRival } } = await (await exchange(a, activeHost, null)).json();
@@ -208,9 +220,15 @@ test("two Workers share seat claims, starts, finish marks and expiration in D1",
   const newHostResponse = await call(a, "rooms", { body: { name: hostName } });
   assert.equal(newHostResponse.status, 201);
   const newHost = await newHostResponse.json();
+  // Represent a waiting room persisted by the previous release.
+  await db.prepare(`
+    UPDATE carrera_rooms SET state = json_remove(state, '$.interpolateGhost'), version = version + 1
+    WHERE host_seat = ?
+  `).bind(createHash("sha256").update(newHost.memberToken).digest("hex")).run();
   const newGuestResponse = await call(b, "join", { body: { name: guestName, invitation: newHost.invitation } });
   assert.equal(newGuestResponse.status, 201);
   const newGuest = await newGuestResponse.json();
+  assert.equal(newGuest.room.interpolateGhost, undefined);
   await Promise.all([
     snapshot(b, newHost, "room/loaded", "POST"), snapshot(a, newGuest, "room/loaded", "POST")
   ]);
@@ -218,6 +236,12 @@ test("two Workers share seat claims, starts, finish marks and expiration in D1",
     snapshot(a, newHost, "room/ready?revision=0", "POST"), snapshot(b, newGuest, "room/ready?revision=0", "POST")
   ]);
   const [newRace] = await waitForStart(newHost, newGuest);
+  assert.equal(newRace.interpolateGhost, undefined);
+  const legacy = { ...observation, sequence: 1, observedMs: newRace.elapsedMs };
+  for (const sample of [legacy, { ...legacy, sequence: 2 }]) {
+    assert((await exchange(a, newGuest, sample, newRace.raceId)).ok);
+  }
+  assert.equal((await (await exchange(b, newHost, null, newRace.raceId)).json()).sample.sequence, 2);
   const departure = await snapshot(b, newHost, "room/unavailable", "POST");
   assert.deepEqual(departure.result, {
     outcome: "pending",
@@ -260,6 +284,18 @@ test("two Workers share seat claims, starts, finish marks and expiration in D1",
   assert.match(await page.text(), /Entrar a Carrera/);
   assert.equal((await b.fetch(base + "assets/maps/level1.json")).status, 200);
   assert.equal((await b.fetch(base + ".openai/hosting.json")).status, 404);
+
+  // Miniflare forwards this HTTPS request to the compiled Worker with its given origin.
+  const hostedOrigin = "https://carrera.example";
+  const hostedRoom = await mf.dispatchFetch(hostedOrigin + "/api/carrera/rooms", {
+    method: "POST",
+    headers: { Origin: hostedOrigin, "Content-Type": "application/json" },
+    body: JSON.stringify({ name: hostName })
+  });
+  assert.equal(hostedRoom.status, 201);
+  const { room } = await hostedRoom.json();
+  assert.equal(room.interpolateGhost, true);
+  assert.equal(room.directGhost, undefined);
 });
 
 test("anonymous admissions share a rolling limit and never exceed the retained room cap", { timeout: 30000 }, async (t) => {

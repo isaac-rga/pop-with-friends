@@ -7,6 +7,7 @@ const { dieAtFirstGuard } = require("./support/prince-level-one.cjs");
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const useSitesWorker = process.argv.includes("--sites-worker");
+const sitesRuntime = useSitesWorker ? require("./support/sites-runtime.cjs") : null;
 
 async function openLink(page, url) {
   if (page.url().split("#")[0] === url.split("#")[0] && page.url() !== url) {
@@ -17,15 +18,16 @@ async function openLink(page, url) {
 }
 
 async function check(browser, basePath) {
-  const runtime = useSitesWorker ? await require("./support/sites-runtime.cjs").openRuntime() : null;
+  const runtime = await sitesRuntime?.openRuntime({ https: true });
   const server = runtime ? null : createPrototypeServer({ basePath });
   if (server) {
     await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   }
   const base = runtime ? runtime.base : `http://127.0.0.1:${server.address().port}${basePath}/`;
-  const hostContext = await browser.newContext();
-  const guestContext = await browser.newContext();
-  const thirdContext = await browser.newContext();
+  const contextOptions = { ignoreHTTPSErrors: useSitesWorker }; // The local Worker uses Miniflare's certificate.
+  const hostContext = await browser.newContext(contextOptions);
+  const guestContext = await browser.newContext(contextOptions);
+  const thirdContext = await browser.newContext(contextOptions);
   const errors = [];
   try {
     const host = await hostContext.newPage();
@@ -151,7 +153,8 @@ async function check(browser, basePath) {
 
 (async () => {
   const browser = await chromium.launch({
-    executablePath: process.env.CHROMIUM_PATH || "/usr/bin/chromium", headless: true, args: ["--no-sandbox"]
+    executablePath: process.env.CHROMIUM_PATH || "/usr/bin/chromium", headless: true,
+    args: ["--no-sandbox", ...(sitesRuntime?.sitesChromiumArgs ?? [])]
   });
   try {
     await check(browser, "");
