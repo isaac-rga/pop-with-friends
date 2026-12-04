@@ -74,7 +74,7 @@ async function api(request, url, env) {
     const { name, invitation } = await readBody(request, ["name", "invitation"]);
     return json(await rooms.join(invitation, name), 201);
   }
-  const action = /^room\/(loaded|ready|unavailable)$/.exec(route)?.[1];
+  const action = /^room\/(loaded|ready|unavailable|finish)$/.exec(route)?.[1];
   if ((method === "POST" && (route === "resume" || action)) || (method === "GET" && route === "room")) {
     if (!token) {
       throw new RoomError(401, "not_a_member", "No tienes un asiento en esta sala.");
@@ -83,7 +83,12 @@ async function api(request, url, env) {
       const { invitation } = await readBody(request, ["invitation"]);
       return json(await rooms.resume(invitation, token));
     }
-    return json(await rooms.snapshot(token, action, Number(url.searchParams.get("revision") ?? NaN)));
+    if (action === "finish") {
+      const { markMs } = await readBody(request, ["markMs"]);
+      return json(await rooms.snapshot(token, action, { markMs }));
+    }
+    const revision = Number(url.searchParams.get("revision") ?? NaN);
+    return json(await rooms.snapshot(token, action, { revision }));
   }
   return json({ code: "not_found", message: "Ruta no disponible." }, 404);
 }

@@ -84,7 +84,7 @@ async function readFields(request, fields = ["name"]) {
     throw new RoomError(400, "invalid_request", "Solicitud no válida.");
   }
   if (!body || typeof body !== "object" || Object.keys(body).length !== fields.length || !fields.every((field) => Object.hasOwn(body, field))) {
-    throw new RoomError(400, "invalid_request", "Envía únicamente un nombre para entrar a la sala.");
+    throw new RoomError(400, "invalid_request", "Solicitud no válida.");
   }
   return body;
 }
@@ -109,7 +109,7 @@ function createPrototypeServer({ basePath = "", now = () => performance.now() } 
         throw new RoomError(404, "not_found", "Ruta no disponible.");
       }
       const pathname = url.pathname.slice(basePath.length);
-      const action = pathname.match(/^\/api\/carrera\/room\/(loaded|ready|unavailable)$/);
+      const action = pathname.match(/^\/api\/carrera\/room\/(loaded|ready|unavailable|finish)$/)?.[1];
       const invitation = pathname.match(/^\/api\/carrera\/invitations\/([^/]+)\/(join|resume)$/);
       const token = request.headers.authorization?.match(/^Bearer ([A-Za-z0-9_-]+)$/)?.[1];
       if (request.method === "POST" && (pathname === "/api/carrera/rooms" || invitation?.[2] === "join")) {
@@ -126,8 +126,14 @@ function createPrototypeServer({ basePath = "", now = () => performance.now() } 
         json(response, 200, rooms.resume(invitation[1], token));
       } else if ((request.method === "GET" && pathname === "/api/carrera/room") ||
           (request.method === "POST" && action)) {
-        request.resume();
-        json(response, 200, rooms.snapshot(token, action?.[1], Number(url.searchParams.get("revision") ?? NaN)));
+        if (action === "finish") {
+          const { markMs } = await readFields(request, ["markMs"]);
+          json(response, 200, rooms.snapshot(token, action, { markMs }));
+        } else {
+          request.resume();
+          const revision = Number(url.searchParams.get("revision") ?? NaN);
+          json(response, 200, rooms.snapshot(token, action, { revision }));
+        }
       } else if (["GET", "HEAD"].includes(request.method) && !pathname.startsWith("/api/")) {
         if (pathname === "/planning") {
           response.writeHead(308, { Location: `${basePath}/planning/${url.search}` });

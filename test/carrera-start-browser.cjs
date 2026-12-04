@@ -5,7 +5,7 @@ const { chromium } = require("playwright");
 const { performance } = require("node:perf_hooks");
 const { setTimeout: wait } = require("node:timers/promises");
 const { createPrototypeServer } = require("../prototype/server.cjs");
-const { dieAtFirstGuard } = require("./support/prince-level-one.cjs");
+const { dieAtFirstGuard, spawnAtLevelOneExit, climbLevelOneExit } = require("./support/prince-level-one.cjs");
 const useSitesWorker = process.argv.includes("--sites-worker");
 const useHosted = process.argv.includes("--hosted");
 const hostName = "Anfitrión de prueba";
@@ -17,7 +17,7 @@ async function takeSeat(page, name, button) {
   await page.getByRole("heading", { name: "Tu sala" }).waitFor();
 }
 
-async function pair(browser, base, check, { configureGuest, hosted } = {}) {
+async function pair(browser, base, check, { configureHost, configureGuest, hosted } = {}) {
   const first = await browser.newContext();
   const second = await browser.newContext();
   try {
@@ -56,6 +56,7 @@ async function pair(browser, base, check, { configureGuest, hosted } = {}) {
       page.on("pageerror", (error) => errors.push(error.message));
       hosted?.watch(page);
     }
+    await configureHost?.(host);
     await configureGuest?.(guest);
     if (hosted) {
       await hosted.openHome(host);
@@ -267,6 +268,8 @@ async function checkRaceClock(host, guest) {
   assert.equal(await frame.evaluate((element) =>
     element.contentWindow.Phaser.GAMES[0].state.getCurrentState().pressButtonToNext), false);
   assert.equal(await frame.evaluate((element) => element.contentWindow.finishSignals), 0);
+  await host.keyboard.press("Shift+l");
+  assert.equal(await frame.evaluate((element) => element.contentWindow.Phaser.GAMES[0].state.getCurrentState().level.number), 1);
   assert.deepEqual(exitRequests, []);
 
   const tab = await host.context().newPage();
@@ -399,6 +402,78 @@ async function checkRaceRetry(host, guest) {
   assert.deepEqual(exitRequests.flat(), []);
   process.stdout.write(JSON.stringify({ check: "local-retry", contexts: 2, deathToCountdownMs, retryMs,
     clockAdvancesMs, rivalMoved: true, starts: [1, 1] }) + "\n");
+}
+
+async function checkRaceFinish(host, guest) {
+  await Promise.all([waitReady(host), waitReady(guest)]);
+  await ready(host).click();
+  await ready(guest).click();
+  await Promise.all([host, guest].map((page) => page.getByText("Nivel 1 en marcha", { exact: true }).waitFor()));
+  const iframe = await host.locator("[data-carrera-level]").elementHandle();
+  const frame = await iframe.contentFrame();
+  const requests = watchForRaceExitRequests(host);
+  const releaseFirst = Promise.withResolvers();
+  const reports = [];
+  await host.route("**/api/carrera/room/finish", async (route) => {
+    reports.push(route.request().postDataJSON());
+    if (reports.length === 1) {
+      await releaseFirst.promise;
+      await route.fulfill({ status: 503, json: { code: "room_busy" } });
+    } else {
+      await route.continue();
+    }
+  });
+  let mark;
+  let receipt;
+  const guestTime = await readClock(guest);
+  try {
+    assert.deepEqual(await climbLevelOneExit(host, frame), [{ number: 1, action: "climbstairs" }]);
+    await host.getByText("Esperando al rival", { exact: true }).waitFor({ timeout: 2500 });
+    mark = await host.getByText(/^Marca \d{2,}:\d{2},\d$/).textContent();
+    receipt = host.waitForResponse((response) =>
+      response.url().endsWith("/api/carrera/room/finish") && response.ok());
+  } finally {
+    releaseFirst.resolve();
+  }
+  const { members } = await (await receipt).json();
+  assert.equal(reports.length, 2);
+  assert.deepEqual(reports[1], reports[0]);
+  assert.equal(members[0].markMs, reports[0].markMs);
+  const shownMs = clockMilliseconds(mark.slice("Marca ".length));
+  assert(reports[0].markMs >= shownMs - 50 && reports[0].markMs < shownMs + 50);
+  await host.keyboard.press("Shift+l");
+  await host.keyboard.press("Shift+a");
+  await frame.waitForFunction(() => window.campaignTransitions.length > 0, null, { timeout: 18000 });
+  assert.deepEqual(await frame.evaluate(() => window.campaignTransitions), [1]);
+  await guest.waitForFunction((before) => document.getElementById("race-clock").textContent !== before,
+    await clock(guest).textContent());
+  assert(await readClock(guest) > guestTime);
+  assert.equal(await host.getByText(mark, { exact: true }).count(), 1);
+  assert.equal(await guest.getByText("Nivel 1 en marcha", { exact: true }).count(), 1);
+  assert.equal(await frame.evaluate(() => Phaser.GAMES[0].state.getCurrentState().level.number), 1);
+  assert.equal(await frame.evaluate(() => PrinceJS.currentLevel), 1);
+  assert.deepEqual(requests.map((pathname) => pathname.split("/").at(-1)), ["finish", "finish"]);
+  console.log(JSON.stringify({ check: "level-one-finish", route: new URL(host.url()).pathname, mark,
+    reportedMs: reports[0].markMs, retry: true, rivalRunning: true, campaignTransitionBlocked: true }));
+}
+
+async function checkSoloFinish(browser, base) {
+  const page = await browser.newPage();
+  try {
+    await spawnAtLevelOneExit(page);
+    await page.goto(base + "jugar.html");
+    await page.waitForFunction(() => Phaser.GAMES[0]?.state.getCurrentState()?.text?.text === "Press to Start");
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(200);
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => Phaser.GAMES[0]?.state.getCurrentState()?.level?.number === 1);
+    assert.deepEqual(await climbLevelOneExit(page, page.mainFrame()), [{ number: 1, action: "climbstairs" }]);
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => PrinceJS.currentLevel === 2);
+    console.log(JSON.stringify({ check: "solo-level-one-exit", advancedTo: 2 }));
+  } finally {
+    await page.close();
+  }
 }
 
 async function cancelBeforeStart(host, guest, depart, restored) {
@@ -605,6 +680,8 @@ async function run() {
       }
       const base = runtime ? runtime.base : `http://127.0.0.1:${server.address().port}${basePath}/`;
       try {
+        await pair(browser, base, checkRaceFinish, { configureHost: spawnAtLevelOneExit });
+        await checkSoloFinish(browser, base);
         await pair(browser, base, checkRaceClock);
         await pair(browser, base, checkRaceRetry);
         for (let trial = 1; trial <= trials; trial++) {

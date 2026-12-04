@@ -54,7 +54,7 @@ footer a { display: inline-block; margin-top: 8px; }
 
 #ready { margin-top: 12px; }
 #race-game { margin-block: 24px; }
-#race-clock { color: var(--gold); font-weight: 700; font-variant-numeric: tabular-nums; }
+#race-clock, #race-mark-time { color: var(--gold); font-weight: 700; font-variant-numeric: tabular-nums; }
 .race-frame { display: block; width: 100%; aspect-ratio: 8 / 5; border: 1px solid var(--line); }
 .race-frame.preloading {
   position: absolute;

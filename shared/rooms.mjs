@@ -101,7 +101,7 @@ export class Rooms {
     return this.connect(room, member, now);
   }
 
-  snapshot(memberToken, action, revision) {
+  snapshot(memberToken, action, { revision, markMs } = {}) {
     const seat = this.seats.get(memberToken);
     if (!seat) {
       throw new RoomError(401, "not_a_member", "No tienes un asiento en esta sala.");
@@ -124,6 +124,15 @@ export class Rooms {
         throw new RoomError(410, "already_started", "La partida en marcha no se puede recuperar.");
       }
       throw new RoomError(409, "resume_required", "Vuelve a conectar con tu asiento reservado.");
+    }
+    if (action === "finish") {
+      if (!room.started) {
+        throw new RoomError(409, "race_not_started", "La carrera todavía no arrancó.");
+      }
+      if (!Number.isFinite(markMs) || markMs < 0 || markMs > Number.MAX_SAFE_INTEGER) {
+        throw new RoomError(400, "invalid_mark", "Envía una marca válida en milisegundos.");
+      }
+      member.markMs ??= markMs;
     }
     member.availableUntil = now + AVAILABILITY_MS;
     if (room.started) {
@@ -153,7 +162,9 @@ export class Rooms {
       ...(started ? { startedAtMs: deadline, elapsedMs: now - deadline } : {}),
       ...(revision ? { revision } : {}),
       ...(cancelled ? { cancelled } : {}),
-      members: room.members.map(({ role, name, loaded, ready, connected }) => ({ role, name, loaded, ready, connected }))
+      members: room.members.map(({ role, name, loaded, ready, connected, markMs }) => ({
+        role, name, loaded, ready, connected, ...(markMs !== undefined ? { markMs } : {})
+      }))
     };
   }
 

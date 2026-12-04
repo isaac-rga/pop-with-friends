@@ -46,7 +46,16 @@ export function registerRaceGame(game, frame) {
   let firstTick = true;
   let retryTimer;
   let retryQueued = false;
+  let finished = false;
+  level.update = function () {
+    if (!finished) {
+      PrinceJS.Game.prototype.update.call(this);
+    }
+  };
   level.updateWorld = function () {
+    if (finished) {
+      return;
+    }
     PrinceJS.Game.prototype.updateWorld.call(this);
     if (firstTick) {
       firstTick = false;
@@ -58,6 +67,26 @@ export function registerRaceGame(game, frame) {
     } else if (retryQueued) {
       retryQueued = false;
       emit("carrera:retry", null);
+    }
+  };
+
+  // PrinceJS calls this from the last command of the stair animation,
+  // before scheduling the normal campaign transition through nextLevel.
+  level.levelFinished = function (number) {
+    if (!finished && number === 1 && this.level.number === 1 && this.kid.alive && this.kid.action === "climbstairs") {
+      finished = true;
+      emit("carrera:finish");
+    }
+  };
+  level.nextLevel = function () {};
+  level.restartLevel = function (skipped) {
+    if (!finished) {
+      PrinceJS.Game.prototype.restartLevel.call(this, skipped);
+    }
+  };
+  level.restartGame = function () {
+    if (!finished) {
+      PrinceJS.Game.prototype.restartGame.call(this);
     }
   };
 

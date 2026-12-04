@@ -152,10 +152,11 @@ async function racePair(t) {
   const host = await (await post(base + "/rooms", { name: "Anfitrión" })).json();
   const guest = await (await post(base + "/invitations/" + host.invitation + "/join", { name: "Invitado" })).json();
   function member(token) {
-    return async (action, revision = 0) => {
+    return async (action, revision = 0, body) => {
       const response = await fetch(base + "/room" + (action ? "/" + action + "?revision=" + revision : ""), {
         method: action ? "POST" : "GET",
-        headers: { Authorization: "Bearer " + token }
+        headers: { Authorization: "Bearer " + token, ...(body ? { "Content-Type": "application/json" } : {}) },
+        ...(body ? { body: JSON.stringify(body) } : {})
       });
       return { status: response.status, body: await response.json() };
     };
@@ -309,4 +310,42 @@ test("once started a room reports rival disconnection without allowing resume or
   assert.equal((await join()).status, 410);
   assert.equal((await guest()).status, 410);
   assert.equal((await host("ready")).body.phase, "started");
+});
+
+test("the room preserves the first local mark per seat and shares it only with participants", async (t) => {
+  const { host, guest, member, advance, join } = await racePair(t);
+  assert.equal((await host("finish", 0, { markMs: 50 })).status, 409);
+  await bothReady(host, guest);
+  assert.equal((await host("finish", 0, { markMs: 50 })).status, 409);
+  for (let i = 0; i < 3; i++) {
+    advance(1000);
+    await host();
+    await guest();
+  }
+  assert.deepEqual((await host()).body.members.map(({ markMs }) => markMs), [undefined, undefined]);
+  for (const invalid of [{ markMs: -1 }, { markMs: "120" }, { markMs: null }, { markMs: 120, role: "guest" }]) {
+    assert.equal((await host("finish", 0, invalid)).status, 400);
+  }
+
+  advance(1200);
+  const first = await host("finish", 0, { markMs: 350 });
+  assert.equal(first.status, 200);
+  assert.equal(first.body.elapsedMs, 1200);
+  assert.deepEqual(first.body.members.map(({ markMs }) => markMs), [350, undefined]);
+  assert.deepEqual(await host("finish", 0, { markMs: 450 }), first);
+  const second = await guest("finish", 0, { markMs: 1049.5 });
+  assert.equal(second.status, 200);
+  assert.deepEqual(second.body.members.map(({ markMs }) => markMs), [350, 1049.5]);
+
+  await host("unavailable");
+  assert.equal((await guest()).body.members[0].markMs, 350);
+  assert.equal((await host("finish", 0, { markMs: 800 })).status, 410);
+  const outsider = member("A".repeat(43));
+  for (const response of [await outsider(), await outsider("finish", 0, { markMs: 300 })]) {
+    assert.equal(response.status, 401);
+    assert.equal(response.body.members, undefined);
+  }
+  const invited = await join();
+  assert.equal(invited.status, 410);
+  assert.equal((await invited.json()).members, undefined);
 });

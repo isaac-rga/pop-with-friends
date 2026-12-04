@@ -4,7 +4,7 @@
 
 **Blocked by:** 02: Reintentar localmente tras una muerte.
 
-**Status:** ready-for-agent
+**Status:** in-progress
 
 - [ ] La Meta proviene de la transición normal de salida del nivel 1, después de que PrinceJS complete su animación de escalera.
 - [ ] Carrera conserva el nivel 1 y muestra inmediatamente la Marca propia y «Esperando al rival» en vez de avanzar al nivel 2.

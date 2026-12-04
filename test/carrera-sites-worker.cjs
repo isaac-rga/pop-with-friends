@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const { setTimeout: wait } = require("node:timers/promises");
 const { openRuntime } = require("./support/sites-runtime.cjs");
 
-test("two workerd Workers use shared D1 to claim seats, commit one start and prune expired rooms", { timeout: 30000 }, async (t) => {
+test("two workerd Workers use shared D1 to claim seats, commit one start, preserve marks and prune rooms", { timeout: 30000 }, async (t) => {
   const { mf, db, base, close } = await openRuntime({ dual: true });
   t.after(close);
   const a = await mf.getWorker("first");
@@ -99,11 +99,36 @@ test("two workerd Workers use shared D1 to claim seats, commit one start and pru
   assert.equal((await outsider.json()).startedAtMs, undefined);
   const started = JSON.parse(await db.prepare("SELECT state FROM carrera_rooms").first("state"));
   assert.equal(started.deadline, countdown.deadline);
+
+  const report = (worker, member, markMs) => call(worker, "room/finish", {
+    body: { markMs }, token: member.memberToken
+  });
+  assert.equal((await report(a, activeHost, 42350)).status, 200);
+  const replies = await Promise.all([
+    report(b, activeHost, 50000), report(a, activeHost, 60000),
+    report(a, guest, 51049.5), report(b, guest, 51250)
+  ]);
+  for (const reply of replies) assert.equal(reply.status, 200);
+  const reported = await Promise.all(replies.map((reply) => reply.json()));
+  const guestMark = reported[2].members[1].markMs;
+  assert([51049.5, 51250].includes(guestMark));
+  assert.equal(reported[3].members[1].markMs, guestMark);
+  for (const [worker, member] of [[b, activeHost], [a, guest]]) {
+    const room = await snapshot(worker, member);
+    assert.deepEqual(room.members.map(({ markMs }) => markMs), [42350, guestMark]);
+  }
+  for (const token of [undefined, host.invitation, host.resumeToken, host.memberToken]) {
+    const response = await call(b, "room", { token });
+    assert.equal(response.status, 401);
+    assert(!Object.hasOwn(await response.json(), "members"));
+  }
   assert.equal((await call(b, "resume", {
     body: { invitation: host.invitation }, token: guest.resumeToken
   })).status, 410);
   await snapshot(a, guest, "room/unavailable", "POST");
-  assert.equal((await snapshot(b, activeHost)).members[1].connected, false);
+  const departed = (await snapshot(b, activeHost)).members[1];
+  assert.equal(departed.connected, false);
+  assert.equal(departed.markMs, guestMark);
 
   // Inject a past expiry via the test binding to verify both logical and physical TTL.
   await db.prepare("UPDATE carrera_rooms SET expires_at = 0").run();

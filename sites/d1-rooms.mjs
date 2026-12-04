@@ -89,8 +89,8 @@ export class D1Rooms {
     return { ...result, resumeToken };
   }
 
-  async snapshot(token, action, revision) {
-    return this.change("seat", token, 0, (room, hash) => room.snapshot(hash, action, revision));
+  async snapshot(token, action, details) {
+    return this.change("seat", token, 0, (room, hash) => room.snapshot(hash, action, details));
   }
 
   async change(kind, credential, newTokens, operation) {

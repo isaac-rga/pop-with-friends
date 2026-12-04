@@ -17,6 +17,9 @@ let closed = false;
 let clockDeparture;
 let clockSampleMs = Infinity;
 let clockRevision;
+let elapsedMs = 0;
+let markMs;
+let markSaved = false;
 
 function showError(message) {
   element("error").textContent = message;
@@ -41,14 +44,25 @@ function sampleClock(room, sentAt) {
   }
 }
 
+function readElapsedTime(now) {
+  elapsedMs = Math.max(elapsedMs, now - clockDeparture);
+  return elapsedMs;
+}
+
+function formatRaceTime(ms) {
+  const tenths = Math.round(ms / 100);
+  const minutes = String(Math.floor(tenths / 600)).padStart(2, "0");
+  const seconds = String(Math.floor(tenths / 10) % 60).padStart(2, "0");
+  return `${minutes}:${seconds},${tenths % 10}`;
+}
+
 function startClock() {
   const clock = element("race-clock");
-  let displayedTenths = 0;
   function paintClock(now) {
-    displayedTenths = Math.max(displayedTenths, Math.round((now - clockDeparture) / 100));
-    const minutes = String(Math.floor(displayedTenths / 600)).padStart(2, "0");
-    const seconds = String(Math.floor(displayedTenths / 10) % 60).padStart(2, "0");
-    const display = `${minutes}:${seconds},${displayedTenths % 10}`;
+    if (markMs !== undefined) {
+      return;
+    }
+    const display = formatRaceTime(readElapsedTime(now));
     if (clock.textContent !== display) {
       clock.textContent = display;
     }
@@ -56,6 +70,23 @@ function startClock() {
   }
   paintClock(performance.now());
   element("race-time").hidden = false;
+}
+
+function finishRace() {
+  if (!started || markMs !== undefined) {
+    return;
+  }
+  markMs = readElapsedTime(performance.now());
+  element("race-time").hidden = true;
+  element("race-mark-time").textContent = formatRaceTime(markMs);
+  element("race-mark").hidden = false;
+  element("race-status").textContent = "Esperando al rival";
+  element("race-connection").textContent = "Se perdió la conexión con la sala.";
+  frame.inert = true;
+  if (timer !== undefined) {
+    window.clearTimeout(timer);
+    refresh();
+  }
 }
 
 function render(room) {
@@ -117,11 +148,17 @@ function renderMembers(members) {
 }
 
 async function refresh() {
+  timer = undefined;
   const sentAt = performance.now();
   try {
     let room;
     try {
-      room = await client.snapshot();
+      if (markMs !== undefined && !markSaved) {
+        room = await client.reportMark(markMs);
+        markSaved = true;
+      } else {
+        room = await client.snapshot();
+      }
     } catch (error) {
       if (error.code !== "resume_required" || leaving || failed || started || !client.canResume(invitation)) {
         throw error;
@@ -194,6 +231,7 @@ function preloadLevel() {
   frame.addEventListener("carrera:playing", () => {
     element("race-status").textContent = "Nivel 1 en marcha";
   }, { once: true });
+  frame.addEventListener("carrera:finish", finishRace, { once: true });
   frame.addEventListener("carrera:retry", (event) => {
     const seconds = event.detail;
     const status = element("race-status");
