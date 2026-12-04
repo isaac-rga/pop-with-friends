@@ -1,0 +1,15 @@
+# 02. WebRTC directo solo para poses
+
+**What to build** — Los dos participantes de la Sala de prueba pueden activar un DataChannel directo para las poses efímeras del Ghost y comparar el resultado con el mismo renderizado por HTTPS. Si el modo directo falla, la Carrera continúa y el Ghost vuelve automáticamente a HTTPS.
+
+**Blocked by:** [01. Ghost interpolado por HTTPS](01-ghost-interpolado-por-https.md)
+
+**Status:** ready-for-agent
+
+- [ ] El modo directo está desactivado por defecto y solo se negocia en la Sala de prueba designada cuando ambos asientos autenticados aceptan explícitamente que el rival podría conocer su IP. Rechazar o retirar el consentimiento deja disponible HTTPS. El modo público, la invitación y el acceso existentes se conservan. Sin cámara, micrófono, servidores ICE externos ni TURN.
+- [ ] La señalización HTTPS del mismo origen admite solo a los dos asientos autorizados, con consentimiento vigente y mensajes ligados a sus conexiones activas, Carrera e intento de negociación. El buzón efímero por asiento limita tamaño, frecuencia, cantidad y tiempo de vida. Entrega solo al rival y elimina los mensajes tras confirmación, vencimiento, cierre o revocación. SDP, candidatos e IP quedan fuera de cachés, logs y telemetría. Las Salas ordinarias carecen de acceso y controles de señalización. Si el almacenamiento compartido no cumple las garantías de retención, la prueba queda local hasta contar con un mecanismo aprobado.
+- [ ] Ambos caminos usan el muestreador, formato, búfer y renderizado del corte 01. La interfaz de prueba distingue HTTPS, conexión en curso, WebRTC directo y HTTPS de respaldo. Indica «WebRTC directo» cuando el Ghost usa una muestra válida de ese canal. Si la negociación vence, el canal se cierra o se queda sin poses nuevas, ambos asientos vuelven automáticamente a HTTPS durante el resto de la Carrera. El cambio descarta la trayectoria anterior y solo dibuja una pose vigente.
+- [ ] HTTPS sigue siendo la autoridad de Sala, pertenencia, Listo, salida, latido, caducidad, Cronómetro, Marcas y Resultado. Las poses y la señalización no renuevan el latido. Una caída visual no desconecta al participante ni reinicia o pausa la Carrera. El desenlace de la Sala prevalece sobre cualquier pose tardía.
+- [ ] Tras las comprobaciones técnicas y las regresiones existentes que correspondan, Isaac y Coco juegan una Carrera real como primera aceptación de producto. Repiten el guion con el mismo muestreo y renderizado, primero por HTTPS y luego con WebRTC directo confirmado. Un observador permanece quieto mientras el otro da pasos, gira, salta, cambia de Habitación y vuelve. Si el entorno lo permite, cortan brevemente solo el canal directo y observan el respaldo. Registran el transporte efectivo, la demora de movimiento a aparición y su variación con la incertidumbre disponible. Distinguen la prueba local de la realizada entre dos redes. Cuando el directo no conecta, registran el respaldo y cualquier servicio que requiera aprobación. Después de la partida se automatizan los escenarios de aceptación que hayan confirmado.
+
+[Especificación y guion de aceptación](../spec.md#entorno-y-aceptación).
