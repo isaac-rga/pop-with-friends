@@ -1,4 +1,4 @@
-import { roundMarkToTenths } from "../assets/carrera/race-time.mjs";
+import { RACE_LIMIT_MS, RACE_SIGNAL_MS, roundMarkToTenths } from "../assets/carrera/race-time.mjs";
 
 export class RoomError extends Error {
   constructor(status, code, message) {
@@ -17,8 +17,13 @@ function displayName(value) {
 
 const COUNTDOWN_MS = 3000;
 const AVAILABILITY_MS = 1500;
+const RACE_AVAILABILITY_MS = 15000;
 const RESERVATION_MS = 60000;
-const RACE_LIMIT_MS = 10 * 60 * 1000;
+
+function lastContactAt(availableUntil) {
+  // The stored timestamp includes the pre-start allowance, even during a race.
+  return availableUntil - AVAILABILITY_MS;
+}
 
 function recordMark(room, member, markMs) {
   if (!room.started) {
@@ -171,7 +176,9 @@ export class Rooms {
     if (action === "finish") {
       recordMark(room, member, markMs);
     }
-    member.availableUntil = now + AVAILABILITY_MS;
+    if (!room.started || now < room.deadline + RACE_LIMIT_MS) {
+      member.availableUntil = now + AVAILABILITY_MS;
+    }
     if (room.started) {
       return this.view(room, now);
     }
@@ -197,10 +204,14 @@ export class Rooms {
       phase: started ? "started" : deadline !== null ? "countdown" : "waiting",
       ...(deadline !== null && !started ? { remainingMs: deadline - now } : {}),
       ...(started ? { startedAtMs: deadline, elapsedMs: now - deadline, result: raceResult(room) } : {}),
+      ...(room.timedOut ? { timedOut: true } : {}),
       ...(revision ? { revision } : {}),
       ...(cancelled ? { cancelled } : {}),
-      members: room.members.map(({ role, name, loaded, ready, connected, markMs }) => ({
-        role, name, loaded, ready, connected, ...(markMs !== undefined ? { markMs } : {})
+      members: room.members.map(({ role, name, loaded, ready, connected, markMs, availableUntil }) => ({
+        role, name, loaded, ready, connected,
+        ...(markMs !== undefined ? { markMs } : {}),
+        ...(started && !room.timedOut && connected && markMs === undefined &&
+          now - lastContactAt(availableUntil) >= RACE_SIGNAL_MS ? { intermittent: true } : {})
       }))
     };
   }
@@ -224,10 +235,11 @@ export class Rooms {
     }
   }
 
-  expireConnections(room, cutoff) {
+  expireConnections(room, now, raceEndsAt = Infinity) {
     for (const member of room.members) {
-      if (member.connected && member.availableUntil <= cutoff) {
-        this.disconnect(room, member, member.availableUntil);
+      const expiresAt = room.started ? lastContactAt(member.availableUntil) + RACE_AVAILABILITY_MS : member.availableUntil;
+      if (member.connected && expiresAt <= now && expiresAt < raceEndsAt) {
+        this.disconnect(room, member, expiresAt);
       }
     }
   }
@@ -237,18 +249,22 @@ export class Rooms {
       return;
     }
     // Resolve loss of availability up to the deadline before committing the one start.
-    this.expireConnections(room, !room.started && room.deadline !== null ? Math.min(now, room.deadline) : now);
     if (!room.started && room.deadline !== null && now >= room.deadline) {
-      room.started = true;
+      this.expireConnections(room, room.deadline);
+      if (room.deadline !== null) {
+        room.started = true;
+      }
     }
-    this.expireConnections(room, now);
     if (room.started) {
-      if (now >= room.deadline + RACE_LIMIT_MS) {
+      const raceEndsAt = room.deadline + RACE_LIMIT_MS;
+      this.expireConnections(room, now, raceEndsAt);
+      if (now >= raceEndsAt && room.members.some((member) => member.connected && member.markMs === undefined)) {
         room.timedOut = true;
       }
       return;
     }
 
+    this.expireConnections(room, now);
     const expired = room.members.filter((member) => member.reservedUntil !== null && member.reservedUntil <= now);
     if (expired.some((member) => member.role === "host")) {
       room.closed = true;

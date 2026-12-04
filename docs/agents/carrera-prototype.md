@@ -40,8 +40,10 @@ Rutas relativas al prefijo configurado, sin CORS:
 | --- | --- | --- |
 | `POST api/carrera/rooms` | JSON con `name` | Crea anfitrión; devuelve invitación, credenciales de conexión y recuperación, y Sala. |
 | `POST api/carrera/invitations/<invitación>/join` | JSON con `name` | Asigna el único asiento de invitado y devuelve las credenciales del invitado y la Sala. |
-| `GET api/carrera/room` | Credencial de conexión | Devuelve nombres, roles, preparación y conexión. Renueva la disponibilidad. |
+| `GET api/carrera/room` | Credencial de conexión | Devuelve nombres, roles, preparación y conexión. Renueva la disponibilidad mientras el asiento pueda contactar. |
 | `POST api/carrera/room/loaded`, `ready?revision=N`, `unavailable` | Credencial de conexión | Acredita carga, registra Listo para la revisión vigente o notifica la salida. |
+| `POST api/carrera/room/finish` | Credencial de conexión y JSON con `markMs` | Registra la primera Marca admisible del asiento. |
+| `GET api/carrera/room/result` | Credencial de conexión | Consulta el Resultado en curso o definitivo sin renovar la disponibilidad. |
 | `POST api/carrera/invitations/<invitación>/resume` | Credencial de recuperación | Reclama el asiento previo al arranque y reemplaza la conexión anterior. |
 
 Una invitación desconocida da `404`, la Sala llena `409`, un no miembro `401` y un nombre o rol enviado por el cliente no válido `400`. El servidor limita el cuerpo JSON a 2048 bytes, rechaza formatos distintos y orígenes ajenos, y no cachea las respuestas. Los asientos pueden acreditar carga, marcar Listo y retirar disponibilidad. Una Sala ya iniciada o cerrada responde con `410` al intentar entrar o recuperar. La Sala toma una sola decisión de arranque.
@@ -66,10 +68,11 @@ Los ciclos TDD partieron de fallos observados: crear Sala (`404` antes de `201`)
 
 ## Desconexión y límites locales
 
-- El servidor detecta una salida explícita al recibir `unavailable`. Sin ese aviso, la detecta al vencer 1,5 s desde el último contacto. Los 60 segundos de reserva empiezan en ese momento. El servidor aplica los vencimientos antes de resolver la siguiente petición y nunca concede un asiento fuera del plazo.
-- Antes de salir a jugar, recargar o recuperar una conexión invalida cualquier cuenta en curso y ambos deben marcar Listo de nuevo. Si expira el invitado se libera su asiento. Si expira el anfitrión se cierra la Sala.
-- Después del arranque, el cliente conectado muestra Rival desconectado y el juego local sigue. El otro no puede retomar la partida ni usar la invitación para una segunda salida.
-- La recuperación exige conservar el almacenamiento del mismo perfil y origen. Bloquear o borrar localStorage elimina esa capacidad. Un segundo tab del mismo perfil que reclame la misma invitación antes de la salida toma el asiento y reemplaza la conexión anterior.
+- Antes de salir a jugar, una salida explícita (`unavailable`) o 1,5 s sin contacto inicia la reserva de 60 segundos. La salida o recuperación invalida la cuenta en curso y ambos deben marcar Listo de nuevo. Si expira la reserva del invitado se libera su asiento. Si expira la del anfitrión se cierra la Sala.
+- Durante la Carrera, el navegador vuelve a consultar 250 ms después de cada respuesta o fallo. Muestra «Señal intermitente» a partir de 2 s sin una respuesta válida o cuando la Sala indica 2 s sin contacto del rival que sigue corriendo. Ese aviso no depende de recibir una nueva respuesta ni detiene el Nivel o el Cronómetro.
+- La Sala cierra un intento al recibir `unavailable` o al cumplirse 15 s desde el último contacto aceptado. Aplica los vencimientos antes de tramitar la petición. Solo la misma página conserva su conexión activa y puede renovarla antes de ese corte. Si la pestaña aún está abierta, puede consultar el Resultado por separado después del vencimiento.
+- La Sala confirma la primera Marca que recibe antes de ambos límites. Las Marcas guardadas sobreviven a las salidas y a los duplicados. El intento sin Marca queda «No terminó». Si las respuestas siguen sin llegar al cumplirse los 10 minutos desde la salida, el navegador detiene el intento y consulta el Resultado hasta recibir la confirmación de Sala.
+- Recuperar un asiento antes de arrancar exige conservar el almacenamiento del mismo perfil y origen. Bloquear o borrar localStorage elimina esa capacidad. Un segundo tab del mismo perfil que reclame la misma invitación antes de la salida toma el asiento y reemplaza la conexión anterior.
 - El proceso conserva las salas en memoria y pierde el estado al reiniciar. No se comprobó el escenario alojado con dos visitantes sin sesión. Consulta los [requisitos de backend y guion de aceptación](carrera-sites-acceptance.md).
 
 ## Medición local del arranque
@@ -78,4 +81,4 @@ Los ciclos TDD partieron de fallos observados: crear Sala (`404` antes de `201`)
 
 El test alinea el reloj monotónico de cada página con el de Node acotando la lectura de `performance.now()` del navegador entre dos lecturas del proceso. Usa el menor intervalo de ocho muestras por página. Informa el desfase observado y la suma de semianchos como incertidumbre de calibración. Exige que el desfase más esa incertidumbre sea como máximo 500 ms. La medición no usa la llegada de la respuesta HTTP como sustituto del arranque ni mide pantallas o redes remotas.
 
-Cada cliente consulta al servidor cada 100 ms. El servidor usa su reloj monotónico para fijar la fecha límite tres segundos después del segundo Listo. Un cliente solo arranca al recibir el estado `started`. Un retiro explícito o una expiración de disponibilidad anterior a esa fecha reinicia ambos Listo. El prototipo detecta silencio tras 1,5 s, por lo que una pérdida de red inmediatamente antes de la fecha puede no ser detectable a tiempo.
+Antes de arrancar, cada cliente consulta al servidor cada 100 ms. El servidor usa su reloj monotónico para fijar la fecha límite tres segundos después del segundo Listo. Un cliente solo arranca al recibir el estado `started`. Un retiro explícito o una expiración de disponibilidad anterior a esa fecha reinicia ambos Listo. El prototipo detecta silencio previo al arranque tras 1,5 s, por lo que una pérdida de red inmediatamente antes de la fecha puede no ser detectable a tiempo.

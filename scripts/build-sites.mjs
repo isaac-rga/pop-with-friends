@@ -73,8 +73,9 @@ async function source(file, imports = []) {
 }
 
 const worker = [
-  await source("assets/carrera/race-time.mjs"),
-  await source("shared/rooms.mjs", ['import { roundMarkToTenths } from "../assets/carrera/race-time.mjs";']),
+  // workerd interprets named exports as entry points and rejects scalar constants.
+  (await source("assets/carrera/race-time.mjs")).replace(/^export (?=const )/gm, ""),
+  await source("shared/rooms.mjs", ['import { RACE_LIMIT_MS, RACE_SIGNAL_MS, roundMarkToTenths } from "../assets/carrera/race-time.mjs";']),
   await source("sites/d1-rooms.mjs", ['import { Rooms, RoomError, randomToken } from "../shared/rooms.mjs";']),
   `const roomsBinding = ${JSON.stringify(manifest.d1)};`,
   `const assets = ${JSON.stringify(assets)};`,

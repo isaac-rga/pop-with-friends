@@ -1,5 +1,5 @@
 import { createRoomClient } from "./transport.js";
-import { formatRaceTime, roundMarkToTenths } from "./race-time.mjs";
+import { RACE_LIMIT_MS, RACE_SIGNAL_MS, formatRaceTime, roundMarkToTenths } from "./race-time.mjs";
 
 const client = createRoomClient();
 const element = (id) => document.getElementById(id);
@@ -7,6 +7,8 @@ const roleNames = { host: "Anfitrión", guest: "Invitado" };
 let invitation = new URLSearchParams(window.location.hash.slice(1)).get("invitation");
 let lastSnapshot;
 let timer;
+let signalTimer;
+let raceLimitTimer;
 let frame;
 let role;
 let prepared = false;
@@ -25,6 +27,7 @@ let markSaved = false;
 let rivalOutcome;
 let resultOnly = false;
 let resultShown = false;
+let raceLimitReached = false;
 
 function showError(message) {
   element("error").textContent = message;
@@ -32,7 +35,7 @@ function showError(message) {
 }
 
 function sampleClock(room, sentAt) {
-  if (room.phase === "waiting") {
+  if (started || room.phase === "waiting") {
     return;
   }
   const revision = room.revision ?? 0;
@@ -87,7 +90,6 @@ function finishRace() {
   element("race-time").hidden = true;
   showOwnMark(roundMarkToTenths(markMs));
   showMarkStatus();
-  element("race-connection").textContent = "Se perdió la conexión con la sala.";
   frame.inert = true;
   if (timer !== undefined) {
     window.clearTimeout(timer);
@@ -108,22 +110,58 @@ function watchResultOnly() {
   element("next-room").hidden = false;
   element("race-status").hidden = false;
   element("race-status").textContent = "Consultando el resultado…";
-  element("race-connection").textContent = "Se perdió la conexión con la sala.";
+}
+
+function watchRaceLimit(elapsedMs) {
+  // Sala sampled elapsedMs before the reply arrived. Wait out the remaining
+  // time from receipt so latency cannot stop the local attempt early.
+  raceLimitTimer = window.setTimeout(() => {
+    raceLimitReached = true;
+    if (!resultOnly) {
+      watchResultOnly();
+    }
+    const timeout = element("race-timeout");
+    timeout.textContent = "Se alcanzó el límite de 10 minutos.";
+    timeout.hidden = false;
+  }, Math.max(0, RACE_LIMIT_MS - elapsedMs));
+}
+
+function watchRaceSignal(room) {
+  window.clearTimeout(signalTimer);
+  const signal = element("race-connection");
+  if (room.result?.outcome !== "pending") {
+    signal.hidden = true;
+    return;
+  }
+  const rival = room.members.find((member) => member.role !== role);
+  signal.hidden = !rival.intermittent;
+  // A request can time out or never get a reply. Check silence independently of polling.
+  signalTimer = window.setTimeout(() => { signal.hidden = false; }, RACE_SIGNAL_MS);
 }
 
 function renderRaceResult(room) {
   const { result } = room;
-  rivalOutcome = result.members.find((member) => member.role !== role).outcome;
+  const rival = result.members.find((member) => member.role !== role);
+  rivalOutcome = rival.outcome;
+  element("rival-status").hidden = Boolean(room.timedOut) || rivalOutcome !== "unfinished";
+  const timeout = element("race-timeout");
+  timeout.hidden = !room.timedOut && !(raceLimitReached && result.outcome === "pending");
+  if (room.timedOut) {
+    timeout.textContent = "Se agotó el tiempo de Carrera.";
+  }
   if (result.outcome === "pending") {
-    const rival = room.members.find((member) => member.role !== role);
-    element("rival-status").hidden = rival.connected;
-    element("rival-outcome").hidden = rivalOutcome !== "unfinished";
+    const outcome = element("rival-outcome");
+    outcome.hidden = rivalOutcome === "racing";
+    const text = rivalOutcome === "finished" ? `Marca del rival ${formatRaceTime(rival.markTenths)}` : "El rival no terminó.";
+    if (outcome.textContent !== text) {
+      outcome.textContent = text;
+    }
     if (resultOnly) {
       const own = result.members.find((member) => member.role === role);
       if (own.outcome === "finished") {
         showOwnMark(own.markTenths);
         showMarkStatus();
-      } else {
+      } else if (own.outcome === "unfinished") {
         element("race-mark").hidden = true;
         element("race-status").textContent = "No terminaste. Esperando al rival.";
       }
@@ -134,8 +172,9 @@ function renderRaceResult(room) {
   }
 
   resultShown = true;
+  window.clearTimeout(raceLimitTimer);
   stopRace();
-  for (const id of ["race-status", "race-mark", "rival-status", "rival-outcome"]) {
+  for (const id of ["race-status", "race-mark", "rival-outcome"]) {
     element(id).hidden = true;
   }
   element("race-results").replaceChildren(...result.members.map((member) => {
@@ -180,6 +219,7 @@ function render(room) {
   if (room.phase === "started" && prepared) {
     started = true;
     startClock();
+    watchRaceLimit(room.elapsedMs);
     element("ready").disabled = true;
     element("room").hidden = true;
     element("race-status").hidden = false;
@@ -237,8 +277,11 @@ async function refresh() {
         room = await client.snapshot();
       }
     } catch (error) {
-      if (error.code === "already_started" && !resultOnly && !leaving) {
-        watchResultOnly();
+      if (error.code === "already_started" && !leaving) {
+        // The local race limit may have switched modes while this request was in flight.
+        if (!resultOnly) {
+          watchResultOnly();
+        }
         room = await client.result();
       } else if (error.code === "resume_required" && !leaving && !failed && !started && client.canResume(invitation)) {
         pendingReady = null;
@@ -265,7 +308,7 @@ async function refresh() {
       sampleClock(room, sentAt);
       render(room);
       element("connection").textContent = "";
-      element("race-connection").hidden = true;
+      watchRaceSignal(room);
     }
   } catch (error) {
     pendingReady = null;
@@ -274,7 +317,12 @@ async function refresh() {
       closed = true;
     }
     if (started || resultOnly) {
-      element("race-connection").hidden = false;
+      if (closed) {
+        window.clearTimeout(signalTimer);
+        const signal = element("race-connection");
+        signal.textContent = "Se perdió la conexión con la sala.";
+        signal.hidden = false;
+      }
     } else if (closed) {
       element("preparation").textContent = error.message;
       element("new-room").hidden = false;
@@ -414,6 +462,8 @@ document.querySelector(".skip").addEventListener("click", (event) => {
 window.addEventListener("pagehide", () => {
   leaving = true;
   window.clearTimeout(timer);
+  window.clearTimeout(signalTimer);
+  window.clearTimeout(raceLimitTimer);
   if (frame && !resultOnly) {
     // Keep a just-recorded mark even if departure overtakes its regular report.
     client.leave(markSaved ? undefined : markMs).catch(() => {});

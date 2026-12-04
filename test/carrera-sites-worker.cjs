@@ -103,6 +103,16 @@ test("two Workers share seat claims, starts, finish marks and expiration in D1",
   const started = JSON.parse(await db.prepare("SELECT state FROM carrera_rooms").first("state"));
   assert.equal(started.deadline, countdown.deadline);
 
+  await wait(2200);
+  const intermittent = await snapshot(b, activeHost);
+  assert.equal(intermittent.members[1].intermittent, true);
+  assert.equal(intermittent.result.members[1].outcome, "racing");
+  await snapshot(a, guest); // Sala accepts on one Worker even if the caller loses the reply.
+  const restored = await snapshot(b, activeHost);
+  assert.equal(restored.startedAtMs, hostClock.startedAtMs);
+  assert.equal(restored.members[1].intermittent, undefined);
+  assert.deepEqual(restored.result, intermittent.result);
+
   const report = (worker, member, markMs) => call(worker, "room/finish", {
     body: { markMs }, token: member.memberToken
   });
@@ -173,14 +183,19 @@ test("two Workers share seat claims, starts, finish marks and expiration in D1",
       { role: "guest", name: guestName, outcome: "racing" }
     ]
   });
-  assert.equal((await report(a, newHost, 600)).status, 410);
-  assert.deepEqual((await snapshot(a, newHost, "room/result")).result, departure.result);
+  const [lateAfterDeparture, readAfterDeparture, duplicateDeparture] = await Promise.all([
+    report(a, newHost, 600), snapshot(a, newHost, "room/result"), snapshot(b, newHost, "room/unavailable", "POST")
+  ]);
+  assert.equal(lateAfterDeparture.status, 410);
+  assert.deepEqual(readAfterDeparture.result, departure.result);
+  assert.deepEqual(duplicateDeparture.result, departure.result);
   assert.equal((await call(b, "room/result", { token: newHost.resumeToken })).status, 401);
 
   assert.equal((await ageRaceStart(newRace.startedAtMs, 600000)).meta.changes, 1);
   const [lateMark, expired] = await Promise.all([report(a, newGuest, 599999), snapshot(b, newGuest)]);
   assert.equal(lateMark.status, 200);
   assert(expired.elapsedMs >= 600000);
+  assert.equal(expired.timedOut, true);
   assert.equal(expired.members[1].connected, true);
   const noWinner = {
     outcome: "no_winner",

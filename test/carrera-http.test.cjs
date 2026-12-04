@@ -246,7 +246,9 @@ test("a silent member whose heartbeat expires before the deadline cannot start",
   await bothReady(host, guest);
   advance(1000);
   await host();
-  advance(1000);
+  advance(499);
+  assert.equal((await host()).body.phase, "countdown");
+  advance(1);
   const { body } = await host();
   assert.equal(body.phase, "waiting");
   assert(body.cancelled);
@@ -396,7 +398,9 @@ test("both seats receive the same stable tie at the displayed tenth", async (t) 
   assert.deepEqual((await guest("finish", 0, { markMs: 51000 })).body.result, tie);
   assert.deepEqual((await guest("unavailable")).body.result, tie);
   advance(600000);
-  assert.deepEqual((await host("unavailable")).body.result, tie);
+  const later = (await host("unavailable")).body;
+  assert.deepEqual(later.result, tie);
+  assert.equal(later.timedOut, undefined, "an already settled result remains a tie without a timeout");
 });
 
 test("a departure before Meta leaves the result pending until the survivor crosses", async (t) => {
@@ -435,30 +439,77 @@ test("silence makes both seats No terminó when neither crossed Meta", async (t)
   const pair = await racePair(t);
   const { host, guest, advance } = pair;
   await startRace(pair);
-  advance(1499);
+  advance(1000);
   await host();
-  assert.equal((await guest("result")).status, 200);
+  advance(13999);
+  const { status, body: beforeExpiry } = await host();
+  assert.equal(status, 200);
+  assert.equal(beforeExpiry.result.members[1].outcome, "racing");
+  assert.equal(beforeExpiry.members[1].intermittent, true);
+  assert.equal((await guest("result")).body.result.members[1].outcome, "racing");
   advance(1);
   const { body: { result: pending } } = await host();
   assert.equal(pending.outcome, "pending");
   assert.deepEqual(pending.members.map(({ outcome }) => outcome), ["racing", "unfinished"]);
   assert.equal((await guest()).status, 410);
+  advance(1);
+  assert.equal((await guest("finish", 0, { markMs: 400 })).status, 410);
   const { body: { result } } = await host("unavailable");
   assert.equal(result.outcome, "no_winner");
   assert.equal(result.winnerRole, undefined);
   assert.deepEqual(result.members.map(({ outcome }) => outcome), ["unfinished", "unfinished"]);
+  advance(600000);
+  const later = (await guest("result")).body;
+  assert.deepEqual(later.result, result);
+  assert.equal(later.timedOut, undefined, "the later race limit does not change an earlier disconnect");
+});
+
+test("a same-page contact at 14.999 s renews from acceptance even when its response is lost", async (t) => {
+  const pair = await racePair(t);
+  const { host, guest, advance } = pair;
+  await bothReady(host, guest);
+  advance(1000);
+  await Promise.all([host(), guest()]);
+  advance(1000);
+  await Promise.all([host(), guest()]);
+  advance(1000);
+  const { body: start } = await host();
+  assert.equal(start.phase, "started");
+  advance(999);
+  assert.equal((await host()).body.members[1].intermittent, undefined);
+  advance(1);
+  assert.equal((await host()).body.members[1].intermittent, true);
+
+  advance(12999);
+  // The guest's last contact was in the countdown, 14.999 s ago. Drop this reply
+  // from the guest's perspective and observe that the next request still works.
+  await guest();
+  assert.equal((await host()).body.members[1].intermittent, undefined);
+  advance(10000);
+  assert.equal((await host()).body.members[1].intermittent, true);
+  advance(4999);
+  const recovered = await guest("finish", 0, { markMs: 28350 });
+  assert.equal(recovered.status, 200);
+  assert.equal(recovered.body.startedAtMs, start.startedAtMs);
+  assert.equal(recovered.body.elapsedMs, 28998);
+  assert.equal(recovered.body.members[1].markMs, 28350);
+  assert.equal(recovered.body.result.members[1].markTenths, 284);
+  assert.equal((await guest("unavailable", 0, { markMs: 28300 })).body.members[1].markMs, 28350);
+  assert.equal((await guest("finish", 0, { markMs: 28300 })).status, 410);
+  assert.equal((await host()).body.result.members[1].markTenths, 284);
 });
 
 test("the ten-minute boundary keeps the last eligible Marca and rejects a late Meta", async (t) => {
   const pair = await racePair(t);
   const { host, guest, advance } = pair;
   await startRace(pair);
-  for (let elapsed = 0; elapsed < 599999;) {
-    const step = Math.min(1400, 599999 - elapsed);
+  for (let elapsed = 0; elapsed < 585000;) {
+    const step = Math.min(14000, 585000 - elapsed);
     advance(step);
     elapsed += step;
     await Promise.all([host(), guest()]);
   }
+  advance(14999);
   const lastEligible = await host("finish", 0, { markMs: 599999 });
   assert.equal(lastEligible.body.elapsedMs, 599999);
   assert.equal(lastEligible.body.result.outcome, "pending");
@@ -466,7 +517,10 @@ test("the ten-minute boundary keeps the last eligible Marca and rejects a late M
 
   advance(1);
   const atLimit = await guest("finish", 0, { markMs: 599998 });
+  assert.equal(atLimit.status, 200);
   assert.equal(atLimit.body.elapsedMs, 600000);
+  assert.equal(atLimit.body.timedOut, true);
+  assert.equal(atLimit.body.members[1].connected, true, "the common deadline gets priority at the same instant");
   const finished = {
     outcome: "winner", winnerRole: "host",
     members: [
