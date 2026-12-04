@@ -175,10 +175,29 @@ async function checkGhost(host, guest, allowInterpolation = false) {
   await settle(guest, 1);
   await pressUntil(guest, ["ArrowUp"], () => /jump/.test(Phaser.GAMES[0].state.getCurrentState().kid.action));
   await settle(guest);
-  await pressUntil(guest, ["ArrowRight"], () => {
-    const { kid } = Phaser.GAMES[0].state.getCurrentState();
-    return kid.inFallDown;
+  await frame(guest).evaluate(() => {
+    const game = Phaser.GAMES[0];
+    function holdLanding() {
+      if (!/land/.test(game.state.getCurrentState().kid.action)) {
+        return;
+      }
+      window.frameElement.removeEventListener("carrera:pose", holdLanding);
+      game.paused = true;
+    }
+    // Landing is brief enough to fall entirely between two HTTPS exchanges
+    // under load. Hold the first real landing tick while the rival receives it.
+    window.frameElement.addEventListener("carrera:pose", holdLanding);
   });
+  try {
+    await pressUntil(guest, ["ArrowRight"], () => {
+      const game = Phaser.GAMES[0];
+      return game.state.getCurrentState().kid.inFallDown || game.paused;
+    });
+    await frame(guest).waitForFunction(() => Phaser.GAMES[0].paused);
+    await waitForGhost(host, (await readScene(guest)).kid);
+  } finally {
+    await frame(guest).evaluate(() => { Phaser.GAMES[0].paused = false; });
+  }
   await settle(guest);
   await wait(250);
   guest.off("request", onRequest);
