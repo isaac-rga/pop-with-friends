@@ -1,3 +1,19 @@
+const GHOST_SILHOUETTE = "carrera-ghost-silhouette";
+
+function cacheGhostSilhouette(cache) {
+  const prince = cache.getImage("kid");
+  const mask = document.createElement("canvas");
+  mask.width = prince.width;
+  mask.height = prince.height;
+  const context = mask.getContext("2d");
+  context.drawImage(prince, 0, 0);
+  context.globalCompositeOperation = "source-in";
+  context.fillStyle = "#5a6d84";
+  context.fillRect(0, 0, mask.width, mask.height);
+  cache.addImage(GHOST_SILHOUETTE, null, mask);
+  cache.updateFrameData(GHOST_SILHOUETTE, cache.getFrameData("kid"));
+}
+
 // This adapter runs only inside the local Carrera frame. The individual entry keeps its states.
 export function registerRaceGame(game, frame) {
   const emit = (name, detail) => frame.dispatchEvent(new CustomEvent(name, { detail }));
@@ -27,6 +43,7 @@ export function registerRaceGame(game, frame) {
       emit("carrera:failed");
       return;
     }
+    cacheGhostSilhouette(this.game.cache);
     frame.addEventListener("carrera:unlock-audio", () => {
       this.game.sound.context?.resume().catch(() => {});
     }, { once: true });
@@ -53,13 +70,12 @@ export function registerRaceGame(game, frame) {
   level.create = function () {
     PrinceJS.Game.prototype.create.call(this);
     life++;
-    ghost = this.game.make.sprite(0, 0, "kid", "kid-15");
+    ghost = this.game.make.sprite(0, 0, "shadow", "shadow-15");
     ghost.name = "Carrera Ghost";
     ghost.anchor.setTo(0, 1);
-    ghost.alpha = 0.56;
-    ghost.tint = 0x83e4ff;
+    ghost.alpha = 0.86;
     ghost.visible = false;
-    // Keep the tint visible when both Príncipes overlap, below the foreground tiles.
+    // Keep the Ghost visible over the local Prince and below the foreground tiles.
     this.world.addAt(ghost, this.world.getIndex(this.kid) + 1);
   };
 
@@ -68,17 +84,40 @@ export function registerRaceGame(game, frame) {
       return;
     }
     const room = rivalPose && level.level.rooms[rivalPose.room];
-    ghost.visible = Boolean(room && !finished && level.kid.alive && level.kid.room === rivalPose.room &&
-      level.game.cache.getFrameByName("kid", rivalPose.frame));
-    if (ghost.visible) {
-      ghost.x = room.x * PrinceJS.ROOM_WIDTH + rivalPose.x;
-      ghost.y = room.y * PrinceJS.ROOM_HEIGHT + rivalPose.y;
-      ghost.scale.x = -rivalPose.face;
-      ghost.frameName = rivalPose.frame;
-      if (rivalPose.crop) {
-        ghost.crop(new Phaser.Rectangle(...rivalPose.crop), true);
-      } else if (ghost.cropRect) {
-        ghost.crop(null);
+    const cache = level.game.cache;
+    const princeFrame = room && !finished && level.kid.alive && level.kid.room === rivalPose.room &&
+      cache.getFrameByName("kid", rivalPose.frame);
+    ghost.visible = Boolean(princeFrame);
+    if (!princeFrame) {
+      return;
+    }
+
+    const shadowFrame = cache.getFrameByName("shadow", `shadow-${princeFrame.name.slice(4)}`);
+    const selected = shadowFrame ?? princeFrame;
+    const atlas = shadowFrame ? "shadow" : GHOST_SILHOUETTE;
+    const changedFrame = ghost.key !== atlas || ghost.frameName !== selected.name;
+    if (ghost.cropRect && (changedFrame || !rivalPose.crop)) {
+      ghost.crop(null);
+    }
+    if (ghost.key !== atlas) {
+      ghost.loadTexture(atlas, selected.name);
+    } else if (changedFrame) {
+      ghost.frameName = selected.name;
+    }
+
+    ghost.x = room.x * PrinceJS.ROOM_WIDTH + rivalPose.x;
+    ghost.y = room.y * PrinceJS.ROOM_HEIGHT + rivalPose.y;
+    ghost.scale.x = -rivalPose.face;
+    if (rivalPose.crop) {
+      // The observed crop is local to the frame. Shadow Man can have different dimensions.
+      const [x, y, width, height] = rivalPose.crop;
+      const left = Math.max(0, x);
+      const top = Math.max(0, y);
+      const right = Math.min(x + width, selected.width);
+      const bottom = Math.min(y + height, selected.height);
+      ghost.visible = right > left && bottom > top;
+      if (ghost.visible) {
+        ghost.crop(new Phaser.Rectangle(left, top, right - left, bottom - top));
       }
     }
   }
