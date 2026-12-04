@@ -35,4 +35,4 @@ La cota reduce la ventana restante cuando falla el aviso al relé y evita confia
 
 `npm run build:sites` seguido de `npm run test:sites:worker` ejecuta el Worker empaquetado con D1 y, para 03B, el relé 03A sin cambios. La suite prueba ambos asientos, la decisión de D1 con dos Workers, revocación y caducidad reales, carreras entre revocación y armado, pérdida de frescura, marcas, control de origen y degradación a HTTPS. El ensayo del relé y la suite Chromium de Sites se ejecutan como en [03A](03A-probar-rele-cloudflare.md) y en el [runbook de Carrera](../../../docs/agents/carrera-sites-runbook.md).
 
-La [especificación 03C](../spec-03C.md) registra la decisión de Isaac sobre la entrada informada y el cliente criptográfico. La prueba con Safari y redes distintas, la comprobación operativa de Workers Free y la habilitación del piloto siguen sujetas al corte alojado.
+La [especificación 03C](../spec.md) registra la decisión de Isaac sobre la entrada informada y el cliente criptográfico. La prueba con Safari y redes distintas, la comprobación operativa de Workers Free y la habilitación del piloto siguen sujetas al corte alojado.
