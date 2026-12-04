@@ -3,6 +3,7 @@
 const assert = require("node:assert/strict");
 const { chromium } = require("playwright");
 const { performance } = require("node:perf_hooks");
+const { setTimeout: wait } = require("node:timers/promises");
 const { createPrototypeServer } = require("../prototype/server.cjs");
 const useSitesWorker = process.argv.includes("--sites-worker");
 const useHosted = process.argv.includes("--hosted");
@@ -169,6 +170,69 @@ async function measure(host, guest, trial, route, delayMap) {
     await host.keyboard.up("ArrowRight");
   }
   assert.equal(await position(guest), guestX);
+}
+
+async function checkRaceClock(host, guest) {
+  const clock = (page) => page.getByRole("timer", { name: "Cronómetro" });
+  const readClock = async (page) => {
+    const value = await clock(page).textContent();
+    assert.match(value, /^\d{2,}:\d{2},\d$/);
+    const [minutes, seconds, tenths] = value.split(/[:,]/).map(Number);
+    return (minutes * 60 + seconds) * 1000 + tenths * 100;
+  };
+  assert(await clock(host).isVisible());
+  assert(await clock(guest).isVisible());
+  const [hostTime, guestTime] = await Promise.all([readClock(host), readClock(guest)]);
+  assert(Math.abs(hostTime - guestTime) <= 300, "clocks use the same departure in loopback");
+
+  const frame = host.locator("[data-carrera-level]");
+  const setPaused = (paused) => frame.evaluate((element, value) => {
+    element.contentWindow.Phaser.GAMES[0].paused = value;
+  }, paused);
+  await setPaused(true);
+  try {
+    const pausedTime = await readClock(host);
+    await wait(450);
+    assert(await readClock(host) >= pausedTime + 300, "clock must advance while PrinceJS is paused");
+  } finally {
+    await setPaused(false);
+  }
+
+  const restartTime = await readClock(host);
+  await frame.evaluate((element) => {
+    const child = element.contentWindow;
+    child.kidBeforeRestart = child.Phaser.GAMES[0].state.getCurrentState().kid;
+  });
+  await host.frameLocator("[data-carrera-level]").locator("canvas").click();
+  await host.keyboard.press("Shift+a");
+  await host.waitForFunction(() => {
+    const child = document.querySelector("[data-carrera-level]").contentWindow;
+    const state = child.Phaser.GAMES[0].state.getCurrentState();
+    return state.kid && state.kid !== child.kidBeforeRestart && state.level.number === 1;
+  });
+  assert(await readClock(host) >= restartTime, "the existing level restart must not reset the clock");
+
+  const tab = await host.context().newPage();
+  const cdp = await host.context().newCDPSession(host);
+  try {
+    await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: false });
+    await host.bringToFront();
+    const tabTime = await readClock(host);
+    await tab.bringToFront();
+    await host.waitForFunction(() => !document.hasFocus());
+    // Headless Chromium keeps background tabs visible. Suspend their lifecycle explicitly.
+    await cdp.send("Page.setWebLifecycleState", { state: "frozen" });
+    await wait(600);
+    await cdp.send("Page.setWebLifecycleState", { state: "active" });
+    await host.bringToFront();
+    await host.waitForFunction(() => document.hasFocus());
+    assert(await readClock(host) >= tabTime + 450, "returning to the tab must include time spent away");
+  } finally {
+    await cdp.send("Page.setWebLifecycleState", { state: "active" });
+    await cdp.detach();
+    await tab.close();
+  }
+  process.stdout.write(JSON.stringify({ check: "common-clock", contexts: 2, pause: true, restart: true, backgroundTab: true }) + "\n");
 }
 
 async function cancelBeforeStart(host, guest, depart, restored) {
@@ -380,7 +444,13 @@ async function run() {
           let seen;
           const delayMap = { seen: new Promise((resolve) => { seen = resolve; }), release: () => release() };
           const mapGate = new Promise((resolve) => { release = resolve; });
-          await pair(browser, base, (host, guest) => measure(host, guest, trial, basePath || "/", delayMap),
+          await pair(browser, base, async (host, guest) => {
+            assert.equal(await host.getByRole("timer", { name: "Cronómetro" }).count(), 0);
+            await measure(host, guest, trial, basePath || "/", delayMap);
+            if (trial === 1) {
+              await checkRaceClock(host, guest);
+            }
+          },
             { configureGuest: (page) => page.route("**/assets/maps/level1.json", async (route) => {
               seen();
               await mapGate;

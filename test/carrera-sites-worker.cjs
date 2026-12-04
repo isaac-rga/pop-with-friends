@@ -70,6 +70,7 @@ test("two workerd Workers use shared D1 to claim seats, commit one start and pru
     snapshot(b, activeHost, "room/ready?revision=0", "POST"), snapshot(a, guest, "room/ready?revision=0", "POST")
   ]);
   assert.equal(ready.filter(({ phase }) => phase === "countdown").length, 1);
+  assert(ready.every(({ startedAtMs }) => startedAtMs === undefined));
   const countdown = (await db.prepare("SELECT state FROM carrera_rooms").first("state"));
   assert.equal(JSON.parse(countdown).started, false);
 
@@ -83,7 +84,16 @@ test("two workerd Workers use shared D1 to claim seats, commit one start and pru
     }
   }
   assert(startObservations.some(({ phase }) => phase === "started"));
-  assert.equal((await snapshot(b, activeHost)).phase, "started");
+  const [hostClock, guestClock] = await Promise.all([snapshot(b, activeHost), snapshot(a, guest)]);
+  for (const clock of [hostClock, guestClock]) {
+    assert.equal(clock.phase, "started");
+    assert.equal(clock.startedAtMs, JSON.parse(countdown).deadline);
+    assert(clock.elapsedMs >= 0);
+  }
+  await wait(100);
+  const laterClock = await snapshot(a, activeHost);
+  assert.equal(laterClock.startedAtMs, hostClock.startedAtMs);
+  assert(laterClock.elapsedMs >= hostClock.elapsedMs + 100);
   const started = JSON.parse(await db.prepare("SELECT state FROM carrera_rooms").first("state"));
   assert.equal(started.deadline, JSON.parse(countdown).deadline);
   assert.equal((await call(b, "resume", {

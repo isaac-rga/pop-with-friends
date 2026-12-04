@@ -195,6 +195,7 @@ test("both Listo schedule one full three-second countdown and never start twice"
   const scheduled = await bothReady(host, guest);
   assert.equal(scheduled.phase, "countdown");
   assert.equal(scheduled.remainingMs, 3000);
+  assert.equal(scheduled.startedAtMs, undefined);
   for (const ms of [1000, 1000, 999]) {
     advance(ms);
     assert.equal((await host("ready")).body.phase, "countdown");
@@ -204,8 +205,13 @@ test("both Listo schedule one full three-second countdown and never start twice"
   advance(1);
   const started = (await host()).body;
   assert.equal(started.phase, "started");
+  assert.equal(started.startedAtMs, 3000);
+  assert.equal(started.elapsedMs, 0);
+  assert.deepEqual((await guest()).body, started);
   advance(1000);
-  assert.deepEqual((await guest("ready")).body, started);
+  const [hostLater, guestLater] = await Promise.all([host(), guest("ready")]);
+  assert.deepEqual(hostLater.body, { ...started, elapsedMs: 1000 });
+  assert.deepEqual(guestLater.body, hostLater.body);
   assert.equal((await host("unavailable")).body.phase, "started");
 });
 

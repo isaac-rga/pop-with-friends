@@ -150,6 +150,7 @@ export class Rooms {
     return {
       phase: started ? "started" : deadline !== null ? "countdown" : "waiting",
       ...(deadline !== null && !started ? { remainingMs: deadline - now } : {}),
+      ...(started ? { startedAtMs: deadline, elapsedMs: now - deadline } : {}),
       ...(revision ? { revision } : {}),
       ...(cancelled ? { cancelled } : {}),
       members: room.members.map(({ role, name, loaded, ready, connected }) => ({ role, name, loaded, ready, connected }))

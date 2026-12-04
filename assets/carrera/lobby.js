@@ -20,6 +20,24 @@ function showError(message) {
   element("error").hidden = false;
 }
 
+function startClock(elapsedMs) {
+  // Anchor to the room's elapsed time, then keep time independently of Phaser and polling.
+  const departure = performance.now() - elapsedMs;
+  const clock = element("race-clock");
+  function paintClock(now) {
+    const tenths = Math.round(Math.max(0, now - departure) / 100);
+    const minutes = String(Math.floor(tenths / 600)).padStart(2, "0");
+    const seconds = String(Math.floor(tenths / 10) % 60).padStart(2, "0");
+    const display = `${minutes}:${seconds},${tenths % 10}`;
+    if (clock.textContent !== display) {
+      clock.textContent = display;
+    }
+    window.requestAnimationFrame(paintClock);
+  }
+  paintClock(performance.now());
+  element("race-time").hidden = false;
+}
+
 function render(room) {
   const serialized = JSON.stringify(room.members);
   if (serialized !== lastSnapshot) {
@@ -36,6 +54,7 @@ function render(room) {
   }
   if (room.phase === "started" && prepared) {
     started = true;
+    startClock(room.elapsedMs);
     element("ready").disabled = true;
     element("room").hidden = true;
     element("race-status").hidden = false;
