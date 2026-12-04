@@ -3,6 +3,7 @@
 const assert = require("node:assert/strict");
 const { chromium } = require("playwright");
 const { createPrototypeServer } = require("../prototype/server.cjs");
+const { reachFatalGuard } = require("./support/prince-level-one.cjs");
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const useSitesWorker = process.argv.includes("--sites-worker");
@@ -97,6 +98,7 @@ async function check(browser, basePath) {
     await host.waitForURL(base + "?legacy=yes#validation");
     assert(await host.locator('[data-check="r1"]').isChecked());
     await host.goto(base);
+    await host.bringToFront();
     await host.getByRole("link", { name: "Jugar", exact: true }).click();
     await host.waitForSelector("#gameContainer canvas");
     await host.waitForFunction(() => typeof Phaser !== "undefined" && Phaser.GAMES[0]?.state.getCurrentState().text?.text === "Press to Start", null, { timeout: 30000 });
@@ -114,16 +116,26 @@ async function check(browser, basePath) {
       gameResources.add(response.url());
     });
     await host.keyboard.press("Enter");
-    await host.waitForTimeout(200);
+    await host.waitForFunction(() => {
+      const game = Phaser.GAMES[0];
+      return game.state.current === "Title" && typeof game.input.keyboard.onDownCallback === "function";
+    });
     await host.keyboard.press("Enter");
     await host.waitForURL((url) => url.pathname === basePath + "/jugar.html" && url.searchParams.get("level") === "1", { timeout: 30000 });
-    await host.waitForTimeout(2500);
     if (process.env.EVIDENCE_DIR) {
       await host.screenshot({ path: path.join(process.env.EVIDENCE_DIR, "carrera-individual-level1.png") });
     }
+    await reachFatalGuard(host, host);
+    await host.waitForFunction(() =>
+      Phaser.GAMES[0].state.getCurrentState().ui.text.text === "Press Button to Continue", null, { timeout: 10000 });
+    await host.keyboard.press("Enter");
+    await host.waitForFunction(() => {
+      const { kid, level } = Phaser.GAMES[0].state.getCurrentState();
+      return level.number === 1 && kid.alive && kid.health === 3 && kid.room === 1;
+    });
     assert.deepEqual(brokenResources, []);
     assert.deepEqual(errors, []);
-    process.stdout.write(JSON.stringify({ basePath: basePath || "/", independentContexts: 3, sharedRoom: true, thirdRejected: true, invalidRejected: true, textNames: true, mobileWidths: [390, 320], individualLevel: 1, gameResources: gameResources.size, errors }) + "\n");
+    process.stdout.write(JSON.stringify({ basePath: basePath || "/", independentContexts: 3, sharedRoom: true, thirdRejected: true, invalidRejected: true, textNames: true, mobileWidths: [390, 320], individualLevel: 1, individualDeathAndContinue: true, gameResources: gameResources.size, errors }) + "\n");
   } finally {
     await hostContext.close();
     await guestContext.close();

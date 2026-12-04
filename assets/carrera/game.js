@@ -1,6 +1,6 @@
 // This adapter runs only inside the local Carrera frame. The individual entry keeps its states.
 export function registerRaceGame(game, frame) {
-  const emit = (name) => frame.dispatchEvent(new CustomEvent(name));
+  const emit = (name, detail) => frame.dispatchEvent(new CustomEvent(name, { detail }));
   let failed = false;
   const boot = new PrinceJS.Boot(game);
   boot.preload = function () {
@@ -49,6 +49,33 @@ export function registerRaceGame(game, frame) {
     if (firstTick) {
       firstTick = false;
       emit("carrera:playing");
+    }
+  };
+
+  let retryTimer;
+  level.handleDead = function () {
+    if (retryTimer !== undefined || this.kid.alive) {
+      return;
+    }
+    const retryAt = performance.now() + 3000;
+    const countDown = () => {
+      const remainingMs = retryAt - performance.now();
+      const seconds = Math.max(0, Math.ceil(remainingMs / 1000));
+      if (seconds === 0) {
+        retryTimer = undefined;
+        this.restartLevel();
+      } else {
+        retryTimer = window.setTimeout(countDown, Math.ceil(remainingMs - (seconds - 1) * 1000));
+      }
+      emit("carrera:retry", seconds);
+    };
+    countDown();
+  };
+  level.shutdown = function () {
+    if (retryTimer !== undefined) {
+      window.clearTimeout(retryTimer);
+      retryTimer = undefined;
+      emit("carrera:retry", 0);
     }
   };
 

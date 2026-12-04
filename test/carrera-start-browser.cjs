@@ -5,6 +5,7 @@ const { chromium } = require("playwright");
 const { performance } = require("node:perf_hooks");
 const { setTimeout: wait } = require("node:timers/promises");
 const { createPrototypeServer } = require("../prototype/server.cjs");
+const { reachFatalGuard } = require("./support/prince-level-one.cjs");
 const useSitesWorker = process.argv.includes("--sites-worker");
 const useHosted = process.argv.includes("--hosted");
 const hostName = "Anfitrión de prueba";
@@ -23,6 +24,8 @@ async function pair(browser, base, check, { configureGuest, hosted } = {}) {
     for (const context of [first, second]) {
       await context.addInitScript(() => {
         window.raceTicks = [];
+        window.raceStarts = 0;
+        document.addEventListener("carrera:start", () => { window.raceStarts++; }, true);
         document.addEventListener("carrera:playing", (event) => {
           const now = performance.now();
           const child = event.target.contentWindow;
@@ -236,6 +239,7 @@ async function checkRaceClock(host, guest) {
     return state.kid && state.kid !== child.kidBeforeRestart && state.level.number === 1;
   });
   assert(await readClock(host) >= restartTime, "the existing level restart must not reset the clock");
+  assert.equal(await host.locator("#race-status").textContent(), "Nivel 1 en marcha");
 
   const tab = await host.context().newPage();
   const cdp = await host.context().newCDPSession(host);
@@ -266,6 +270,96 @@ async function checkRaceClock(host, guest) {
     check: "common-clock", contexts: 2, delayedStartResponseMs: 600,
     clockDifferenceMs: Math.abs(hostTime - guestTime), pause: true, restart: true, backgroundAdvanceMs
   }) + "\n");
+}
+
+async function checkRaceRetry(host, guest) {
+  const status = (page) => page.locator("#race-status");
+  const readClock = async (page) => {
+    const display = await page.getByRole("timer", { name: "Cronómetro" }).textContent();
+    assert.match(display, /^\d{2,}:\d{2},\d$/);
+    const [minutes, seconds, tenths] = display.split(/[:,]/).map(Number);
+    return (minutes * 60 + seconds) * 1000 + tenths * 100;
+  };
+
+  await Promise.all([waitReady(host), waitReady(guest)]);
+  await ready(host).click();
+  await ready(guest).click();
+  const roomMutations = [];
+  const levelTwoLoads = [];
+  const frames = await Promise.all([host, guest].map(async (page) => {
+    await page.getByText("Nivel 1 en marcha", { exact: true }).waitFor();
+    page.on("request", (request) => {
+      const { pathname } = new URL(request.url());
+      if (request.method() === "POST" && pathname.includes("/api/carrera/")) {
+        roomMutations.push(pathname);
+      }
+      if (pathname.endsWith("/assets/maps/level2.json")) {
+        levelTwoLoads.push(pathname);
+      }
+    });
+    await status(page).evaluate((element) => {
+      window.raceStatuses = [];
+      new MutationObserver(() => {
+        window.raceStatuses.push({ text: element.textContent, at: performance.now() });
+      }).observe(element, { childList: true });
+    });
+    const iframe = await page.locator("[data-carrera-level]").elementHandle();
+    const frame = await iframe.contentFrame();
+    await frame.evaluate(() => {
+      const state = Phaser.GAMES[0].state.getCurrentState();
+      window.originalLevel = state.level;
+      window.originalKid = state.kid;
+      window.finishSignals = 0;
+      state.kid.onLevelFinished.add(() => { window.finishSignals++; });
+    });
+    return frame;
+  }));
+  const [hostGame, guestGame] = frames;
+  await reachFatalGuard(host, hostGame);
+  assert.deepEqual(await hostGame.evaluate(() => ({
+    room: window.originalKid.room, alive: window.originalKid.alive, health: window.originalKid.health
+  })), { room: 3, alive: false, health: 0 });
+  await host.getByText("Reintento en 3…", { exact: true }).waitFor({ timeout: 6000 });
+  const before = await Promise.all([host, guest].map(readClock));
+  const guestX = await guestGame.evaluate(() => window.originalKid.charX);
+  await guestGame.locator("canvas").click();
+  await guest.keyboard.down("ArrowRight");
+  try {
+    await guestGame.waitForFunction((x) => window.originalKid.charX >= x + 10, guestX, { timeout: 2500 });
+  } finally {
+    await guest.keyboard.up("ArrowRight");
+  }
+  assert.match(await status(host).textContent(), /^Reintento en [123]…$/);
+
+  await hostGame.waitForFunction(() => {
+    const state = Phaser.GAMES[0].state.getCurrentState();
+    return state.kid && state.kid !== window.originalKid && state.kid.alive;
+  });
+  await host.getByText("Nivel 1 en marcha", { exact: true }).waitFor();
+  const transitions = await host.evaluate(() => window.raceStatuses);
+  assert.deepEqual(transitions.map(({ text }) => text), [
+    "Reintento en 3…", "Reintento en 2…", "Reintento en 1…", "Nivel 1 en marcha"
+  ]);
+  const retryMs = transitions.at(-1).at - transitions[0].at;
+  assert(retryMs >= 2950 && retryMs <= 3500, `retry took ${retryMs} ms`);
+  const after = await Promise.all([host, guest].map(readClock));
+  assert(after.every((time, index) => time - before[index] >= 2500));
+  assert(Math.abs(after[0] - after[1]) <= 300, "both clocks must still refer to the common departure");
+
+  assert.deepEqual(await guest.evaluate(() => window.raceStatuses), []);
+  assert.deepEqual(await Promise.all([host, guest].map((page) => page.evaluate(() => window.raceStarts))), [1, 1]);
+  for (const [index, frame] of frames.entries()) {
+    const world = await frame.evaluate(() => {
+      const { kid, level } = Phaser.GAMES[0].state.getCurrentState();
+      return { sameWorld: level === window.originalLevel, level: level.number, alive: kid.alive,
+        health: kid.health, finishSignals: window.finishSignals };
+    });
+    assert.deepEqual(world, { sameWorld: index === 1, level: 1, alive: true, health: 3, finishSignals: 0 });
+  }
+  assert.deepEqual(roomMutations, []);
+  assert.deepEqual(levelTwoLoads, []);
+  process.stdout.write(JSON.stringify({ check: "local-retry", contexts: 2, retryMs,
+    clockAdvancesMs: after.map((time, index) => time - before[index]), rivalMoved: true, starts: [1, 1] }) + "\n");
 }
 
 async function cancelBeforeStart(host, guest, depart, restored) {
@@ -473,6 +567,7 @@ async function run() {
       const base = runtime ? runtime.base : `http://127.0.0.1:${server.address().port}${basePath}/`;
       try {
         await pair(browser, base, checkRaceClock);
+        await pair(browser, base, checkRaceRetry);
         for (let trial = 1; trial <= trials; trial++) {
           let release;
           let seen;
