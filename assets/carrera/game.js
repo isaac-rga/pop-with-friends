@@ -1,5 +1,9 @@
 const GHOST_SILHOUETTE = "carrera-ghost-silhouette";
 
+function shadowCounterpart(cache, princeFrame) {
+  return cache.getFrameByName("shadow", `shadow-${princeFrame.name.slice(4)}`);
+}
+
 function cacheGhostSilhouette(cache) {
   const prince = cache.getImage("kid");
   const mask = document.createElement("canvas");
@@ -67,6 +71,7 @@ export function registerRaceGame(game, frame) {
   let life = 0;
   let ghost;
   let rivalPose;
+  let sampleGhost;
   level.create = function () {
     PrinceJS.Game.prototype.create.call(this);
     life++;
@@ -78,6 +83,40 @@ export function registerRaceGame(game, frame) {
     // Keep the Ghost visible over the local Prince and below the foreground tiles.
     this.world.addAt(ghost, this.world.getIndex(this.kid) + 1);
   };
+
+  function clearGhostPath(from, to) {
+    const room = level.level.rooms[from.room];
+    const { cache } = game;
+    const fromFrame = cache.getFrameByName("kid", from.frame);
+    const toFrame = cache.getFrameByName("kid", to.frame);
+    if (!room || !fromFrame || !toFrame) {
+      return false;
+    }
+    // Include the real Ghost art and the original Prince bounds, even with a crop.
+    const fromShadow = shadowCounterpart(cache, fromFrame);
+    const toShadow = shadowCounterpart(cache, toFrame);
+    const width = Math.max(fromFrame.sourceSizeW, toFrame.sourceSizeW, fromShadow?.sourceSizeW ?? 0, toShadow?.sourceSizeW ?? 0);
+    const height = Math.max(fromFrame.sourceSizeH, toFrame.sourceSizeH, fromShadow?.sourceSizeH ?? 0, toShadow?.sourceSizeH ?? 0);
+    const left = Math.min(from.x, to.x) - (from.face === 1 ? width : 0);
+    const right = Math.max(from.x, to.x) + (from.face === -1 ? width : 0);
+    const top = Math.min(from.y, to.y) - height;
+    const bottom = Math.max(from.y, to.y);
+    if (left < 0 || top < 0 || right > PrinceJS.ROOM_WIDTH || bottom > PrinceJS.ROOM_HEIGHT) {
+      return false;
+    }
+    const roomX = room.x * PrinceJS.ROOM_WIDTH;
+    const roomY = room.y * PrinceJS.ROOM_HEIGHT;
+    const swept = new Phaser.Rectangle(roomX + left, roomY + top, right - left, bottom - top);
+    return room.tiles.every((tile) => {
+      if (!tile.isBarrier()) {
+        return true;
+      }
+      // Base bounds include a fully closed gate even when the local gate is raised.
+      const bounds = PrinceJS.Tile.Base.prototype.getBoundsAbs.call(tile);
+      const collision = PrinceJS.Tile.Base.prototype.getBounds.call(tile).offset(roomX, roomY);
+      return !swept.intersects(bounds) && !swept.intersects(collision);
+    });
+  }
 
   function drawGhost() {
     if (!ghost) {
@@ -92,7 +131,7 @@ export function registerRaceGame(game, frame) {
       return;
     }
 
-    const shadowFrame = cache.getFrameByName("shadow", `shadow-${princeFrame.name.slice(4)}`);
+    const shadowFrame = shadowCounterpart(cache, princeFrame);
     const selected = shadowFrame ?? princeFrame;
     const atlas = shadowFrame ? "shadow" : GHOST_SILHOUETTE;
     const changedFrame = ghost.key !== atlas || ghost.frameName !== selected.name;
@@ -126,6 +165,9 @@ export function registerRaceGame(game, frame) {
     rivalPose = detail;
     drawGhost();
   });
+  frame.addEventListener("carrera:ghost-sampler", ({ detail }) => {
+    sampleGhost = detail;
+  }, { once: true });
   frame.addEventListener("carrera:stop", () => {
     finished = true;
     drawGhost();
@@ -135,6 +177,16 @@ export function registerRaceGame(game, frame) {
   level.update = function () {
     if (!finished) {
       PrinceJS.Game.prototype.update.call(this);
+    }
+  };
+  level.preRender = function () {
+    if (sampleGhost && ghost) {
+      rivalPose = sampleGhost(clearGhostPath);
+      drawGhost();
+      // Phaser has already updated the stage transforms for this frame.
+      if (ghost.visible) {
+        ghost.updateTransform();
+      }
     }
   };
   level.updateWorld = function () {
@@ -169,7 +221,9 @@ export function registerRaceGame(game, frame) {
     } : null;
     // A null pose marks a death. An unavailable room clears the queued observation instead.
     emit("carrera:pose", { room: kid.alive && !room ? null : kid.room, life, pose });
-    drawGhost();
+    if (!sampleGhost) {
+      drawGhost();
+    }
   };
 
   // PrinceJS calls this from the last command of the stair animation,

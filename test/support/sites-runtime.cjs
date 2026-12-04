@@ -4,7 +4,11 @@ const { Miniflare, Log, LogLevel } = require("miniflare");
 const { readFile, readdir } = require("node:fs/promises");
 const path = require("node:path");
 
-async function openRuntime({ dual = false } = {}) {
+const sitesChromiumArgs = [
+  "--ignore-certificate-errors" // This browser only visits the local Miniflare Worker.
+];
+
+async function openRuntime({ dual = false, https = false } = {}) {
   const root = path.resolve(__dirname, "../..");
   const output = path.join(root, "dist");
   const manifest = JSON.parse(await readFile(path.join(output, ".openai/hosting.json"), "utf8"));
@@ -17,6 +21,7 @@ async function openRuntime({ dual = false } = {}) {
   };
   const mf = new Miniflare({
     host: "127.0.0.1",
+    https,
     log: new Log(LogLevel.NONE),
     workers: [{ ...options, name: "first" }, ...(dual ? [{ ...options, name: "second" }] : [])]
   });
@@ -44,4 +49,4 @@ async function openRuntime({ dual = false } = {}) {
   }
 }
 
-module.exports = { openRuntime };
+module.exports = { openRuntime, sitesChromiumArgs };

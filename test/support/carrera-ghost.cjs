@@ -112,7 +112,35 @@ async function focusCanvas(page) {
   });
 }
 
-async function checkGhost(host, guest) {
+function findGhostObservation(actual, at, pose, allowInterpolation) {
+  const expected = JSON.stringify(pose);
+  const exact = actual.findLast((entry) => entry.at <= at + 25 &&
+    entry.pose && JSON.stringify(ghostPose(entry.pose)) === expected);
+  if (exact || !allowInterpolation) {
+    return exact;
+  }
+
+  const [x, y, ...appearance] = pose;
+  const index = actual.findLastIndex(({ at: time, room, pose: source }, i) => {
+    const next = actual[i + 1];
+    if (!source || !next?.pose || next.room !== room || next.at > at + 25 ||
+        next.at - time > 120 || source[2] !== next.pose[2]) {
+      return false;
+    }
+    const [fromX, fromY, ...fromAppearance] = ghostPose(source);
+    if (JSON.stringify(fromAppearance) !== JSON.stringify(appearance)) {
+      return false;
+    }
+    const [toX, toY] = next.pose;
+    const progress = fromX === toX ? (y - fromY) / (toY - fromY) : (x - fromX) / (toX - fromX);
+    return progress > 0 && progress < 1 &&
+      Math.abs(fromX + (toX - fromX) * progress - x) < 0.0001 &&
+      Math.abs(fromY + (toY - fromY) * progress - y) < 0.0001;
+  });
+  return index === -1 ? undefined : { ...actual[index], interpolated: true };
+}
+
+async function checkGhost(host, guest, allowInterpolation = false) {
   await Promise.all([settle(host), settle(guest)]);
   const rival = await readScene(guest);
   await waitForGhost(host, rival.kid);
@@ -157,8 +185,7 @@ async function checkGhost(host, guest) {
     frame(guest).evaluate(() => window.ghostTraces.prince)
   ]);
   const matches = seen.map(({ at, pose, atlas }) => {
-    const observation = actual.findLast((entry) => entry.at <= at + 25 &&
-      entry.pose && JSON.stringify(ghostPose(entry.pose)) === JSON.stringify(pose));
+    const observation = findGhostObservation(actual, at, pose, allowInterpolation);
     assert(observation, `Ghost drew an unobserved pose ${JSON.stringify(pose)}`);
     assert.equal(atlas, pose[3].startsWith("shadow-") ? "shadow" : "carrera-ghost-silhouette");
     return { ...observation, lagMs: Math.round(at - observation.at) };
@@ -193,13 +220,17 @@ async function checkGhost(host, guest) {
     const sorted = values.toSorted((a, b) => a - b);
     return { median: sorted[Math.floor(sorted.length / 2)], p95: sorted[Math.floor(sorted.length * 0.95)], max: sorted.at(-1) };
   }
-  const movementLag = matches.filter(({ action }) => action !== "stand").map(({ lagMs }) => lagMs);
+  const movementLag = matches.filter(({ action, interpolated }) => action !== "stand" && !interpolated)
+    .map(({ lagMs }) => lagMs);
+  const interpolatedFrames = matches.filter(({ interpolated }) => interpolated).length;
   console.log(JSON.stringify({
     check: "ghost-motion", route: new URL(host.url()).pathname, contexts: 2,
-    observedFrames: matches.length, actions: [...new Set(observed)], visibleGhostExpiredAndRecovered: true,
+    observedFrames: matches.length - interpolatedFrames, interpolatedFrames,
+    actions: [...new Set(observed)], visibleGhostExpiredAndRecovered: true,
     movementLagMs: summarize(movementLag),
     exchangeIntervalMs: summarize(exchanges.slice(1).map((time, index) => Math.round(time - exchanges[index])))
   }));
+  return interpolatedFrames;
 }
 
 async function spawnInRoom(page, room, location) {
@@ -208,6 +239,25 @@ async function spawnInRoom(page, room, location) {
     const map = await response.json();
     map.prince = { ...map.prince, room, location, offset: 0 };
     await route.fulfill({ response, json: map });
+  });
+}
+
+async function captureGhostSweep(page) {
+  await page.addInitScript(() => {
+    document.addEventListener("carrera:ghost-sampler", (event) => {
+      const sample = event.detail;
+      Object.defineProperty(event, "detail", { value(canTraverse) {
+        if (!window.ghostSweep) {
+          // An empty row in room 20. Shadow-151 is eight pixels wider than kid-151.
+          const from = { room: 20, x: 289, y: 55, face: -1, frame: "kid-151" };
+          window.ghostSweep = {
+            inside: canTraverse({ ...from, x: 270 }, { ...from, x: 273 }),
+            crossesEdge: canTraverse(from, { ...from, x: 292 })
+          };
+        }
+        return sample(canTraverse);
+      } });
+    }, { capture: true, once: true });
   });
 }
 
@@ -288,7 +338,7 @@ async function checkGhostFrames(page) {
     nativeFrame: "shadow-150", exactSilhouette: "kid-135r", cropCleared: true, unknownFrameHidden: true }));
 }
 
-async function checkGhostJumps(host, guest) {
+async function checkGhostJumps(host, guest, allowInterpolation = false) {
   await Promise.all([settle(host), settle(guest)]);
   await waitForGhost(host, (await readScene(guest)).kid);
   await recordPrinceAndGhost(host);
@@ -305,17 +355,17 @@ async function checkGhostJumps(host, guest) {
       break;
     }
   }
-  const [sourceCrops, ghostJump] = await Promise.all([
-    frame(guest).evaluate(() => window.ghostTraces.prince.map(({ pose }) => pose).filter((pose) => pose?.length === 5)),
+  const [sourceTicks, ghostJump] = await Promise.all([
+    frame(guest).evaluate(() => window.ghostTraces.prince),
     frame(host).evaluate(() => window.ghostTraces.ghost.filter(({ pose }) => pose))
   ]);
   const ghostCrops = ghostJump.filter(({ pose }) => pose.length === 5);
   for (const frameName of jumpFrames) {
     assert(ghostCrops.some(({ pose }) => pose[3] === frameName), `Vertical jump did not draw ${frameName}`);
   }
-  for (const { pose, atlas } of ghostCrops) {
+  for (const { at, pose, atlas } of ghostCrops) {
     assert.equal(atlas, "carrera-ghost-silhouette");
-    assert(sourceCrops.some((source) => JSON.stringify(ghostPose(source)) === JSON.stringify(pose)));
+    assert(findGhostObservation(sourceTicks, at, pose, allowInterpolation));
   }
   assert.equal(ghostJump.at(-1).atlas, "shadow");
   assert.equal(ghostJump.at(-1).pose.length, 4);
@@ -332,10 +382,11 @@ async function checkGhostJumps(host, guest) {
     const number = Number(pose[3].slice("shadow-".length));
     return number >= 16 && number <= 44;
   }));
-  const { pose: drawnPose } = await drawnJump.jsonValue();
-  const jumps = await frame(guest).evaluate(() => window.ghostTraces.prince.filter(({ action }) => /^(stand|run)jump$/.test(action)));
-  const observation = jumps.find(({ pose }) => pose && JSON.stringify(ghostPose(pose)) === JSON.stringify(drawnPose));
-  assert(observation, `Ghost jump ${drawnPose[3]} must come from an observed Prince jump`);
+  const { at, pose: drawnPose } = await drawnJump.jsonValue();
+  const ticks = await frame(guest).evaluate(() => window.ghostTraces.prince);
+  const observation = findGhostObservation(ticks, at, drawnPose, allowInterpolation);
+  assert(observation && /^(stand|run)jump$/.test(observation.action),
+    `Ghost jump ${drawnPose[3]} must come from an observed Prince jump`);
   console.log(JSON.stringify({ check: "ghost-forward-jump", route: new URL(host.url()).pathname,
     action: observation.action, drawnFrame: drawnPose[3] }));
   await checkGhostFrames(host);
@@ -442,5 +493,6 @@ async function checkRoomsAndStaleGhost(host, guest, guestName, hostName) {
 }
 
 module.exports = {
-  checkGhost, checkGhostJumps, checkRoomsAndStaleGhost, readScene, recordPrinceAndGhost, settle, spawnInRoom, waitForGhost
+  captureGhostSweep, checkGhost, checkGhostJumps, checkRoomsAndStaleGhost, readScene, recordPrinceAndGhost, settle,
+  spawnInRoom, waitForGhost
 };

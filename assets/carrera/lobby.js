@@ -154,7 +154,7 @@ function watchRaceSignal(room) {
 function renderRaceResult(room) {
   const { result } = room;
   const rival = result.members.find((member) => member.role !== role);
-  ghost.watch(room.raceId, rival);
+  ghost.watch(room.raceId, rival, room.interpolateGhost === true);
   rivalOutcome = rival.outcome;
   element("rival-status").hidden = Boolean(room.timedOut) || rivalOutcome !== "unfinished";
   const timeout = element("race-timeout");
