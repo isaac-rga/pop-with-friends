@@ -467,18 +467,18 @@ async function checkRaceFinish(host, guest) {
   const guestReceipt = guest.waitForResponse((response) =>
     response.url().endsWith("/api/carrera/room/finish") && response.ok());
   assert.deepEqual(await climbLevelOneExit(guest, guestFrame), [{ number: 1, action: "climbstairs" }]);
-  const { members: finalMembers } = await (await guestReceipt).json();
+  const { result } = await (await guestReceipt).json();
+  assert.equal(result.members[0].markTenths * 100, shownMs);
   for (const panel of panels) {
     await panel.getByText(`Ganó ${hostName} (Anfitrión).`, { exact: true }).waitFor();
     const rows = await panel.getByRole("listitem").all();
     assert.equal(rows.length, 2);
-    assert.deepEqual(await Promise.all(rows.map(async (row) => [
-      await row.locator(".player-name").textContent(),
-      clockMilliseconds(await row.locator("strong").textContent())
-    ])), [
-      [hostName, shownMs],
-      [guestName, Math.round(finalMembers[1].markMs / 100) * 100]
-    ]);
+    for (const [index, row] of rows.entries()) {
+      const { name, markTenths } = result.members[index];
+      assert(await row.getByText(name, { exact: true }).isVisible());
+      const displayed = await row.getByText(/^\d{2,}:\d{2},\d$/).textContent();
+      assert.equal(clockMilliseconds(displayed), markTenths * 100);
+    }
   }
   assert.equal(await panels[0].innerText(), await panels[1].innerText());
   for (const page of [host, guest]) {
@@ -531,6 +531,16 @@ async function checkExpiredRace(host, guest, ageRaceStart) {
   const { startedAtMs } = await response.json();
   const pages = [host, guest];
   const requests = pages.map(watchForRaceExitRequests);
+  const heartbeat = "**/api/carrera/room";
+  await guest.route(heartbeat, (route) => route.abort());
+  try {
+    await host.getByText("El rival no terminó.", { exact: true }).waitFor();
+  } finally {
+    await guest.unroute(heartbeat);
+  }
+  await guest.getByText("No terminaste. Esperando al rival.", { exact: true }).waitFor();
+  assert(await clock(host).isVisible());
+  assert.equal(await clock(guest).isVisible(), false);
   assert.equal((await ageRaceStart(startedAtMs, 600000)).meta.changes, 1);
   const panels = await Promise.all(pages.map(async (page) => {
     const panel = page.getByRole("region", { name: "Resultado de Carrera" });
@@ -543,7 +553,7 @@ async function checkExpiredRace(host, guest, ageRaceStart) {
   assert.equal(panels[0], panels[1]);
   assert.deepEqual(requests.flat(), []);
   process.stdout.write(JSON.stringify({ check: "shared-expiry", contexts: 2, sameResult: true,
-    noWinner: true, stop: true }) + "\n");
+    noWinner: true, stop: true, droppedSeatReadsResultWithoutResuming: true }) + "\n");
 }
 
 async function checkSoloFinish(browser, base) {

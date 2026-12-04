@@ -125,6 +125,8 @@ function createPrototypeServer({ basePath = "", now = () => performance.now() } 
       } else if (request.method === "POST" && invitation?.[2] === "resume") {
         request.resume();
         json(response, 200, rooms.resume(invitation[1], token));
+      } else if (request.method === "GET" && pathname === "/api/carrera/room/result") {
+        json(response, 200, rooms.snapshot(token, "result"));
       } else if ((request.method === "GET" && pathname === "/api/carrera/room") ||
           (request.method === "POST" && action)) {
         if (action === "finish" || (action === "unavailable" && request.headers["content-type"] !== undefined)) {

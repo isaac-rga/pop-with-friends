@@ -174,6 +174,8 @@ test("two Workers share seat claims, starts, finish marks and expiration in D1",
     ]
   });
   assert.equal((await report(a, newHost, 600)).status, 410);
+  assert.deepEqual((await snapshot(a, newHost, "room/result")).result, departure.result);
+  assert.equal((await call(b, "room/result", { token: newHost.resumeToken })).status, 401);
 
   assert.equal((await ageRaceStart(newRace.startedAtMs, 600000)).meta.changes, 1);
   const [lateMark, expired] = await Promise.all([report(a, newGuest, 599999), snapshot(b, newGuest)]);
@@ -186,6 +188,7 @@ test("two Workers share seat claims, starts, finish marks and expiration in D1",
   };
   assert.deepEqual(expired.result, noWinner);
   assert.deepEqual((await lateMark.json()).result, noWinner);
+  assert.deepEqual((await snapshot(b, newHost, "room/result")).result, noWinner);
   assert.deepEqual((await snapshot(a, newGuest, "room/unavailable", "POST")).result, noWinner);
 
   // Inject a past expiry via the test binding to verify both logical and physical TTL.

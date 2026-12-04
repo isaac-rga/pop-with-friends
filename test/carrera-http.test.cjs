@@ -154,7 +154,7 @@ async function racePair(t) {
   function member(token) {
     return async (action, revision = 0, body) => {
       const response = await fetch(base + "/room" + (action ? "/" + action + "?revision=" + revision : ""), {
-        method: action ? "POST" : "GET",
+        method: action && action !== "result" ? "POST" : "GET",
         headers: { Authorization: "Bearer " + token, ...(body ? { "Content-Type": "application/json" } : {}) },
         ...(body ? { body: JSON.stringify(body) } : {})
       });
@@ -401,7 +401,8 @@ test("both seats receive the same stable tie at the displayed tenth", async (t) 
 
 test("a departure before Meta leaves the result pending until the survivor crosses", async (t) => {
   const pair = await racePair(t);
-  const { host, guest, advance } = pair;
+  const { host, guest, advance, member } = pair;
+  assert.equal((await host("result")).status, 409);
   await startRace(pair);
 
   const pending = {
@@ -413,6 +414,8 @@ test("a departure before Meta leaves the result pending until the survivor cross
   };
   assert.deepEqual((await host("unavailable")).body.result, pending);
   assert.deepEqual((await guest()).body.result, pending);
+  assert.deepEqual((await host("result")).body.result, pending);
+  assert.equal((await host()).status, 410);
   assert.equal((await host("finish", 0, { markMs: 0 })).status, 410);
 
   advance(1000);
@@ -421,6 +424,10 @@ test("a departure before Meta leaves the result pending until the survivor cross
     members: [pending.members[0], { role: "guest", name: "Invitado", outcome: "finished", markTenths: 9 }]
   };
   assert.deepEqual((await guest("finish", 0, { markMs: 949.5 })).body.result, finished);
+  assert.deepEqual((await host("result")).body.result, finished);
+  const outsider = await member("A".repeat(43))("result");
+  assert.equal(outsider.status, 401);
+  assert.equal(outsider.body.result, undefined);
   assert.deepEqual((await guest("unavailable")).body.result, finished);
 });
 
@@ -430,6 +437,7 @@ test("silence makes both seats No terminó when neither crossed Meta", async (t)
   await startRace(pair);
   advance(1499);
   await host();
+  assert.equal((await guest("result")).status, 200);
   advance(1);
   const { body: { result: pending } } = await host();
   assert.equal(pending.outcome, "pending");

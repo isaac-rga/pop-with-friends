@@ -74,8 +74,10 @@ async function api(request, url, env) {
     const { name, invitation } = await readBody(request, ["name", "invitation"]);
     return json(await rooms.join(invitation, name), 201);
   }
-  const action = /^room\/(loaded|ready|unavailable|finish)$/.exec(route)?.[1];
-  if ((method === "POST" && (route === "resume" || action)) || (method === "GET" && route === "room")) {
+  const action = method === "GET" && route === "room/result" ? "result" :
+    /^room\/(loaded|ready|unavailable|finish)$/.exec(route)?.[1];
+  if ((method === "POST" && (route === "resume" || action)) ||
+      (method === "GET" && (route === "room" || action === "result"))) {
     if (!token) {
       throw new RoomError(401, "not_a_member", "No tienes un asiento en esta sala.");
     }

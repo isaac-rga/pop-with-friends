@@ -97,6 +97,9 @@ export function createRoomClient() {
     },
     snapshot() {
       return request("room");
+    },
+    result() {
+      return request("room/result");
     }
   };
 }

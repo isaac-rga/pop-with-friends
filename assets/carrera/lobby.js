@@ -23,6 +23,7 @@ let elapsedMs = 0;
 let markMs;
 let markSaved = false;
 let rivalOutcome;
+let resultOnly = false;
 let resultShown = false;
 
 function showError(message) {
@@ -56,7 +57,7 @@ function sampleElapsedMs(now) {
 function startClock() {
   const clock = element("race-clock");
   function paintClock(now) {
-    if (markMs !== undefined || resultShown) {
+    if (markMs !== undefined || resultOnly || resultShown) {
       return;
     }
     const display = formatRaceTime(roundMarkToTenths(sampleElapsedMs(now)));
@@ -73,14 +74,18 @@ function showMarkStatus() {
   element("race-status").textContent = rivalOutcome === "racing" ? "Esperando al rival" : "Confirmando la Marca…";
 }
 
+function showOwnMark(tenths) {
+  element("race-mark-time").textContent = formatRaceTime(tenths);
+  element("race-mark").hidden = false;
+}
+
 function finishRace() {
-  if (!started || markMs !== undefined || resultShown) {
+  if (!started || markMs !== undefined || resultOnly || resultShown) {
     return;
   }
   markMs = sampleElapsedMs(performance.now());
   element("race-time").hidden = true;
-  element("race-mark-time").textContent = formatRaceTime(roundMarkToTenths(markMs));
-  element("race-mark").hidden = false;
+  showOwnMark(roundMarkToTenths(markMs));
   showMarkStatus();
   element("race-connection").textContent = "Se perdió la conexión con la sala.";
   frame.inert = true;
@@ -90,6 +95,22 @@ function finishRace() {
   }
 }
 
+function stopRace() {
+  element("race-time").hidden = true;
+  frame.inert = true;
+  frame.dispatchEvent(new CustomEvent("carrera:stop"));
+}
+
+function watchResultOnly() {
+  resultOnly = true;
+  stopRace();
+  element("room").hidden = true;
+  element("next-room").hidden = false;
+  element("race-status").hidden = false;
+  element("race-status").textContent = "Consultando el resultado…";
+  element("race-connection").textContent = "Se perdió la conexión con la sala.";
+}
+
 function renderRaceResult(room) {
   const { result } = room;
   rivalOutcome = result.members.find((member) => member.role !== role).outcome;
@@ -97,16 +118,24 @@ function renderRaceResult(room) {
     const rival = room.members.find((member) => member.role !== role);
     element("rival-status").hidden = rival.connected;
     element("rival-outcome").hidden = rivalOutcome !== "unfinished";
-    if (markMs !== undefined) {
+    if (resultOnly) {
+      const own = result.members.find((member) => member.role === role);
+      if (own.outcome === "finished") {
+        showOwnMark(own.markTenths);
+        showMarkStatus();
+      } else {
+        element("race-mark").hidden = true;
+        element("race-status").textContent = "No terminaste. Esperando al rival.";
+      }
+    } else if (markMs !== undefined) {
       showMarkStatus();
     }
     return;
   }
 
   resultShown = true;
-  frame.inert = true;
-  frame.dispatchEvent(new CustomEvent("carrera:stop"));
-  for (const id of ["race-status", "race-time", "race-mark", "rival-status", "rival-outcome"]) {
+  stopRace();
+  for (const id of ["race-status", "race-mark", "rival-status", "rival-outcome"]) {
     element(id).hidden = true;
   }
   element("race-results").replaceChildren(...result.members.map((member) => {
@@ -132,6 +161,10 @@ function renderRaceResult(room) {
 }
 
 function render(room) {
+  if (resultOnly) {
+    renderRaceResult(room);
+    return;
+  }
   const serialized = JSON.stringify(room.members);
   if (serialized !== lastSnapshot) {
     lastSnapshot = serialized;
@@ -195,18 +228,24 @@ async function refresh() {
   try {
     let room;
     try {
-      if (markMs !== undefined && !markSaved) {
+      if (resultOnly) {
+        room = await client.result();
+      } else if (markMs !== undefined && !markSaved) {
         room = await client.reportMark(markMs);
         markSaved = true;
       } else {
         room = await client.snapshot();
       }
     } catch (error) {
-      if (error.code !== "resume_required" || leaving || failed || started || !client.canResume(invitation)) {
+      if (error.code === "already_started" && !resultOnly && !leaving) {
+        watchResultOnly();
+        room = await client.result();
+      } else if (error.code === "resume_required" && !leaving && !failed && !started && client.canResume(invitation)) {
+        pendingReady = null;
+        room = (await client.resume(invitation)).room;
+      } else {
         throw error;
       }
-      pendingReady = null;
-      room = (await client.resume(invitation)).room;
     }
     if (leaving) {
       return;
@@ -234,7 +273,7 @@ async function refresh() {
     if (["room_closed", "already_started", "not_a_member", "seat_unavailable"].includes(error.code)) {
       closed = true;
     }
-    if (started) {
+    if (started || resultOnly) {
       element("race-connection").hidden = false;
     } else if (closed) {
       element("preparation").textContent = error.message;
@@ -244,7 +283,7 @@ async function refresh() {
     }
   }
   if (!leaving && !closed && !failed && !resultShown) {
-    timer = window.setTimeout(refresh, started ? 250 : 100);
+    timer = window.setTimeout(refresh, started || resultOnly ? 250 : 100);
   }
 }
 
@@ -375,7 +414,7 @@ document.querySelector(".skip").addEventListener("click", (event) => {
 window.addEventListener("pagehide", () => {
   leaving = true;
   window.clearTimeout(timer);
-  if (frame) {
+  if (frame && !resultOnly) {
     // Keep a just-recorded mark even if departure overtakes its regular report.
     client.leave(markSaved ? undefined : markMs).catch(() => {});
   }

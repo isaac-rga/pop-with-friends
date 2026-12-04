@@ -47,7 +47,7 @@ module.exports = [
     }
   },
   {
-    files: ["assets/carrera/*.js"],
+    files: ["assets/carrera/*.{js,mjs}"],
     languageOptions: {
       sourceType: "module",
       globals: globals.browser

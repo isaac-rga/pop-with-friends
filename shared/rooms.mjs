@@ -148,6 +148,13 @@ export class Rooms {
     if (!room.members.includes(member)) {
       throw new RoomError(401, "not_a_member", "La reserva de tu asiento venció.");
     }
+    if (action === "result") {
+      if (!room.started) {
+        throw new RoomError(409, "race_not_started", "La carrera todavía no arrancó.");
+      }
+      // Reading the result does not renew availability or reopen a seat.
+      return this.view(room, now);
+    }
     if (action === "unavailable") {
       if (member.connected && markMs !== undefined) {
         recordMark(room, member, markMs);
