@@ -49,7 +49,8 @@ export function registerRaceGame(game, frame) {
       return;
     }
     const map = this.game.cache.getJSON("level");
-    if (map?.number !== 1 || !Array.isArray(map.room)) {
+    if (map?.number !== 1 || !Array.isArray(map.room) || map.room.length === 0 ||
+        !map.room.every((room) => Number.isInteger(room?.id))) {
       emit("carrera:failed", "map");
       return;
     }

@@ -434,11 +434,18 @@ function preloadLevel(trial) {
     showLoadIssue("El nivel 1 está tardando más de lo habitual.");
   }, 20000);
   let loadFailed = false;
-  loadingFrame.addEventListener("carrera:failed", ({ detail }) => {
+  function markLoadFailed(code) {
     window.clearTimeout(loadingTimeout);
     loadFailed = true;
-    const reason = levelFailureMessages.get(detail);
+    const reason = levelFailureMessages.get(code);
     showLoadIssue(reason ? `No se pudo cargar el nivel 1. ${reason}` : "No se pudo cargar el nivel 1.");
+  }
+  loadingFrame.addEventListener("carrera:failed", ({ detail }) => markLoadFailed(detail), { once: true });
+  loadingFrame.addEventListener("load", () => {
+    // Hosting and browser error pages can also fire the iframe's load event.
+    if (!loadingFrame.contentDocument?.getElementById("gameContainer")) {
+      markLoadFailed("boot");
+    }
   }, { once: true });
   loadingFrame.addEventListener("carrera:loaded", () => {
     window.clearTimeout(loadingTimeout);

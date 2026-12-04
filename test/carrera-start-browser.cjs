@@ -143,6 +143,25 @@ async function checkSlowHostPreload(browser, base) {
   }
 }
 
+async function checkHostPreloadFailure(browser, base, asset, response, message) {
+  const host = await browser.newPage({ ignoreHTTPSErrors: useSitesWorker });
+  host.setDefaultTimeout(10000);
+  try {
+    await host.route(asset, (route) => route.fulfill(response));
+    await host.goto(base + "carrera.html");
+    await takeSeat(host, hostName, "Crear sala");
+    const invitation = await host.getByLabel("Enlace de invitación").inputValue();
+    await host.getByText(message, { exact: true }).waitFor({ timeout: 5000 });
+    assert(await ready(host).isDisabled());
+    await host.unroute(asset);
+    await host.getByRole("button", { name: "Reintentar carga" }).click();
+    await waitReady(host);
+    assert(await host.getByLabel("Enlace de invitación").inputValue() === invitation);
+  } finally {
+    await host.context().close();
+  }
+}
+
 async function alignClock(page) {
   let best;
   for (let i = 0; i < 8; i++) {
@@ -1189,6 +1208,12 @@ async function run() {
       const base = runtime ? runtime.base : `http://127.0.0.1:${server.address().port}${basePath}/`;
       try {
         if (!ghostOnly) {
+          await checkHostPreloadFailure(browser, base, "**/jugar.html",
+            { status: 503, contentType: "text/html", body: "<p>Servicio no disponible</p>" },
+            "No se pudo cargar el nivel 1. Falló el inicio del juego.");
+          await checkHostPreloadFailure(browser, base, "**/assets/maps/level1.json",
+            { json: { number: 1, room: [] } },
+            "No se pudo cargar el nivel 1. Falló la carga del mapa.");
           await checkSlowHostPreload(browser, base);
           const map = "**/assets/maps/level1.json";
           await pair(browser, base, async (host, guest, invitation) => {
