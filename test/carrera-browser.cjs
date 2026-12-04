@@ -3,7 +3,7 @@
 const assert = require("node:assert/strict");
 const { chromium } = require("playwright");
 const { createPrototypeServer } = require("../prototype/server.cjs");
-const { reachFatalGuard } = require("./support/prince-level-one.cjs");
+const { dieAtFirstGuard } = require("./support/prince-level-one.cjs");
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const useSitesWorker = process.argv.includes("--sites-worker");
@@ -125,7 +125,7 @@ async function check(browser, basePath) {
     if (process.env.EVIDENCE_DIR) {
       await host.screenshot({ path: path.join(process.env.EVIDENCE_DIR, "carrera-individual-level1.png") });
     }
-    await reachFatalGuard(host, host);
+    await dieAtFirstGuard(host, host);
     await host.waitForFunction(() =>
       Phaser.GAMES[0].state.getCurrentState().ui.text.text === "Press Button to Continue", null, { timeout: 10000 });
     await host.keyboard.press("Enter");

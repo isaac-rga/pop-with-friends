@@ -5,7 +5,7 @@ const { chromium } = require("playwright");
 const { performance } = require("node:perf_hooks");
 const { setTimeout: wait } = require("node:timers/promises");
 const { createPrototypeServer } = require("../prototype/server.cjs");
-const { reachFatalGuard } = require("./support/prince-level-one.cjs");
+const { dieAtFirstGuard } = require("./support/prince-level-one.cjs");
 const useSitesWorker = process.argv.includes("--sites-worker");
 const useHosted = process.argv.includes("--hosted");
 const hostName = "Anfitrión de prueba";
@@ -175,8 +175,31 @@ async function measure(host, guest, trial, route, delayMap) {
   assert.equal(await position(guest), guestX);
 }
 
+const clock = (page) => page.getByRole("timer", { name: "Cronómetro" });
+
+function clockMilliseconds(value) {
+  assert.match(value, /^\d{2,}:\d{2},\d$/);
+  const [minutes, seconds, tenths] = value.split(/[:,]/).map(Number);
+  return (minutes * 60 + seconds) * 1000 + tenths * 100;
+}
+
+async function readClock(page) {
+  return clockMilliseconds(await clock(page).textContent());
+}
+
+function watchForRaceExitRequests(page) {
+  const requests = [];
+  page.on("request", (request) => {
+    const { pathname } = new URL(request.url());
+    if ((request.method() === "POST" && pathname.includes("/api/carrera/")) ||
+        pathname.endsWith("/assets/maps/level2.json")) {
+      requests.push(pathname);
+    }
+  });
+  return requests;
+}
+
 async function checkRaceClock(host, guest) {
-  const clock = (page) => page.getByRole("timer", { name: "Cronómetro" });
   await Promise.all([waitReady(host), waitReady(guest)]);
   await ready(host).click();
   await host.getByText("Esperando a que tu rival pulse Listo.").waitFor();
@@ -202,18 +225,20 @@ async function checkRaceClock(host, guest) {
     await guest.unrouteAll({ behavior: "wait" });
   }
   assert(delayedStart);
-  const clockMilliseconds = (value) => {
-    assert.match(value, /^\d{2,}:\d{2},\d$/);
-    const [minutes, seconds, tenths] = value.split(/[:,]/).map(Number);
-    return (minutes * 60 + seconds) * 1000 + tenths * 100;
-  };
-  const readClock = async (page) => clockMilliseconds(await clock(page).textContent());
   assert(await clock(host).isVisible());
   assert(await clock(guest).isVisible());
   const [hostTime, guestTime] = await Promise.all([readClock(host), readClock(guest)]);
   assert(Math.abs(hostTime - guestTime) <= 300, "a delayed start response must not offset the clock");
 
   const frame = host.locator("[data-carrera-level]");
+  const exitRequests = watchForRaceExitRequests(host);
+  await frame.evaluate((element) => {
+    const child = element.contentWindow;
+    const { kid } = child.Phaser.GAMES[0].state.getCurrentState();
+    child.kidBeforeRestart = kid;
+    child.finishSignals = 0;
+    kid.onLevelFinished.add(() => { child.finishSignals++; });
+  });
   const setPaused = (paused) => frame.evaluate((element, value) => {
     element.contentWindow.Phaser.GAMES[0].paused = value;
   }, paused);
@@ -222,15 +247,14 @@ async function checkRaceClock(host, guest) {
     const pausedTime = await readClock(host);
     await wait(450);
     assert(await readClock(host) >= pausedTime + 300, "clock must advance while PrinceJS is paused");
+    assert.equal(await host.locator("#race-status").textContent(), "Nivel 1 en marcha");
+    assert.equal(await frame.evaluate((element) =>
+      element.contentWindow.Phaser.GAMES[0].state.getCurrentState().level.number), 1);
   } finally {
     await setPaused(false);
   }
 
   const restartTime = await readClock(host);
-  await frame.evaluate((element) => {
-    const child = element.contentWindow;
-    child.kidBeforeRestart = child.Phaser.GAMES[0].state.getCurrentState().kid;
-  });
   await host.frameLocator("[data-carrera-level]").locator("canvas").click();
   await host.keyboard.press("Shift+a");
   await host.waitForFunction(() => {
@@ -240,6 +264,10 @@ async function checkRaceClock(host, guest) {
   });
   assert(await readClock(host) >= restartTime, "the existing level restart must not reset the clock");
   assert.equal(await host.locator("#race-status").textContent(), "Nivel 1 en marcha");
+  assert.equal(await frame.evaluate((element) =>
+    element.contentWindow.Phaser.GAMES[0].state.getCurrentState().pressButtonToNext), false);
+  assert.equal(await frame.evaluate((element) => element.contentWindow.finishSignals), 0);
+  assert.deepEqual(exitRequests, []);
 
   const tab = await host.context().newPage();
   const cdp = await host.context().newCDPSession(host);
@@ -274,33 +302,22 @@ async function checkRaceClock(host, guest) {
 
 async function checkRaceRetry(host, guest) {
   const status = (page) => page.locator("#race-status");
-  const readClock = async (page) => {
-    const display = await page.getByRole("timer", { name: "Cronómetro" }).textContent();
-    assert.match(display, /^\d{2,}:\d{2},\d$/);
-    const [minutes, seconds, tenths] = display.split(/[:,]/).map(Number);
-    return (minutes * 60 + seconds) * 1000 + tenths * 100;
-  };
 
   await Promise.all([waitReady(host), waitReady(guest)]);
   await ready(host).click();
   await ready(guest).click();
-  const roomMutations = [];
-  const levelTwoLoads = [];
+  const exitRequests = [];
   const frames = await Promise.all([host, guest].map(async (page) => {
     await page.getByText("Nivel 1 en marcha", { exact: true }).waitFor();
-    page.on("request", (request) => {
-      const { pathname } = new URL(request.url());
-      if (request.method() === "POST" && pathname.includes("/api/carrera/")) {
-        roomMutations.push(pathname);
-      }
-      if (pathname.endsWith("/assets/maps/level2.json")) {
-        levelTwoLoads.push(pathname);
-      }
-    });
+    exitRequests.push(watchForRaceExitRequests(page));
     await status(page).evaluate((element) => {
       window.raceStatuses = [];
       new MutationObserver(() => {
-        window.raceStatuses.push({ text: element.textContent, at: performance.now() });
+        window.raceStatuses.push({
+          text: element.textContent,
+          at: performance.timeOrigin + performance.now(),
+          clock: document.getElementById("race-clock").textContent
+        });
       }).observe(element, { childList: true });
     });
     const iframe = await page.locator("[data-carrera-level]").elementHandle();
@@ -311,25 +328,38 @@ async function checkRaceRetry(host, guest) {
       window.originalKid = state.kid;
       window.finishSignals = 0;
       state.kid.onLevelFinished.add(() => { window.finishSignals++; });
+      state.kid.onDamageLife.add(() => {
+        if (state.kid.health === 0) {
+          const clock = window.parent.performance;
+          window.lethalAt = clock.timeOrigin + clock.now();
+        }
+      });
     });
     return frame;
   }));
   const [hostGame, guestGame] = frames;
-  await reachFatalGuard(host, hostGame);
+  await guestGame.locator("canvas").click();
+  await dieAtFirstGuard(host, hostGame);
   assert.deepEqual(await hostGame.evaluate(() => ({
     room: window.originalKid.room, alive: window.originalKid.alive, health: window.originalKid.health
   })), { room: 3, alive: false, health: 0 });
   await host.getByText("Reintento en 3…", { exact: true }).waitFor({ timeout: 6000 });
-  const before = await Promise.all([host, guest].map(readClock));
+  const guestBefore = await readClock(guest);
   const guestX = await guestGame.evaluate(() => window.originalKid.charX);
-  await guestGame.locator("canvas").click();
   await guest.keyboard.down("ArrowRight");
+  let rivalMoveAt;
   try {
-    await guestGame.waitForFunction((x) => window.originalKid.charX >= x + 10, guestX, { timeout: 2500 });
+    const movement = await guestGame.waitForFunction((x) => {
+      if (window.originalKid.charX >= x + 10) {
+        const clock = window.parent.performance;
+        return clock.timeOrigin + clock.now();
+      }
+      return false;
+    }, guestX, { timeout: 2500 });
+    rivalMoveAt = await movement.jsonValue();
   } finally {
     await guest.keyboard.up("ArrowRight");
   }
-  assert.match(await status(host).textContent(), /^Reintento en [123]…$/);
 
   await hostGame.waitForFunction(() => {
     const state = Phaser.GAMES[0].state.getCurrentState();
@@ -338,28 +368,37 @@ async function checkRaceRetry(host, guest) {
   await host.getByText("Nivel 1 en marcha", { exact: true }).waitFor();
   const transitions = await host.evaluate(() => window.raceStatuses);
   assert.deepEqual(transitions.map(({ text }) => text), [
-    "Reintento en 3…", "Reintento en 2…", "Reintento en 1…", "Nivel 1 en marcha"
+    "Reintento en 3…", "Reintento en 2…", "Reintento en 1…", "Reiniciando el nivel 1…", "Nivel 1 en marcha"
   ]);
-  const retryMs = transitions.at(-1).at - transitions[0].at;
+  const deathToCountdownMs = transitions[0].at - await hostGame.evaluate(() => window.lethalAt);
+  assert(deathToCountdownMs >= 0 && deathToCountdownMs <= 500, `countdown began ${deathToCountdownMs} ms after lethal damage`);
+  const retryMs = transitions[3].at - transitions[0].at;
   assert(retryMs >= 2950 && retryMs <= 3500, `retry took ${retryMs} ms`);
+  assert(rivalMoveAt >= transitions[0].at && rivalMoveAt < transitions[3].at,
+    "the rival must be able to move during the local countdown");
   const after = await Promise.all([host, guest].map(readClock));
-  assert(after.every((time, index) => time - before[index] >= 2500));
+  const clockAdvancesMs = [
+    clockMilliseconds(transitions[3].clock) - clockMilliseconds(transitions[0].clock),
+    after[1] - guestBefore
+  ];
+  assert(clockAdvancesMs[0] >= 2800 && clockAdvancesMs[1] >= 2000);
   assert(Math.abs(after[0] - after[1]) <= 300, "both clocks must still refer to the common departure");
 
   assert.deepEqual(await guest.evaluate(() => window.raceStatuses), []);
   assert.deepEqual(await Promise.all([host, guest].map((page) => page.evaluate(() => window.raceStarts))), [1, 1]);
   for (const [index, frame] of frames.entries()) {
     const world = await frame.evaluate(() => {
-      const { kid, level } = Phaser.GAMES[0].state.getCurrentState();
+      const { kid, level, pressButtonToNext } = Phaser.GAMES[0].state.getCurrentState();
       return { sameWorld: level === window.originalLevel, level: level.number, alive: kid.alive,
-        health: kid.health, finishSignals: window.finishSignals };
+        health: kid.health, finishSignals: window.finishSignals, pressButtonToNext };
     });
-    assert.deepEqual(world, { sameWorld: index === 1, level: 1, alive: true, health: 3, finishSignals: 0 });
+    assert.deepEqual(world, {
+      sameWorld: index === 1, level: 1, alive: true, health: 3, finishSignals: 0, pressButtonToNext: false
+    });
   }
-  assert.deepEqual(roomMutations, []);
-  assert.deepEqual(levelTwoLoads, []);
-  process.stdout.write(JSON.stringify({ check: "local-retry", contexts: 2, retryMs,
-    clockAdvancesMs: after.map((time, index) => time - before[index]), rivalMoved: true, starts: [1, 1] }) + "\n");
+  assert.deepEqual(exitRequests.flat(), []);
+  process.stdout.write(JSON.stringify({ check: "local-retry", contexts: 2, deathToCountdownMs, retryMs,
+    clockAdvancesMs, rivalMoved: true, starts: [1, 1] }) + "\n");
 }
 
 async function cancelBeforeStart(host, guest, depart, restored) {

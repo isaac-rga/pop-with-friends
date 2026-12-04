@@ -44,17 +44,25 @@ export function registerRaceGame(game, frame) {
     }
   };
   let firstTick = true;
+  let retryTimer;
+  let retryQueued = false;
   level.updateWorld = function () {
     PrinceJS.Game.prototype.updateWorld.call(this);
     if (firstTick) {
       firstTick = false;
       emit("carrera:playing");
     }
+    if (!this.kid.alive) {
+      // PrinceJS can signal onDead after the death animation.
+      this.handleDead();
+    } else if (retryQueued) {
+      retryQueued = false;
+      emit("carrera:retry", null);
+    }
   };
 
-  let retryTimer;
   level.handleDead = function () {
-    if (retryTimer !== undefined || this.kid.alive) {
+    if (retryTimer !== undefined || retryQueued || this.kid.alive) {
       return;
     }
     const retryAt = performance.now() + 3000;
@@ -63,6 +71,7 @@ export function registerRaceGame(game, frame) {
       const seconds = Math.max(0, Math.ceil(remainingMs / 1000));
       if (seconds === 0) {
         retryTimer = undefined;
+        retryQueued = true;
         this.restartLevel();
       } else {
         retryTimer = window.setTimeout(countDown, Math.ceil(remainingMs - (seconds - 1) * 1000));
@@ -75,7 +84,7 @@ export function registerRaceGame(game, frame) {
     if (retryTimer !== undefined) {
       window.clearTimeout(retryTimer);
       retryTimer = undefined;
-      emit("carrera:retry", 0);
+      emit("carrera:retry", null);
     }
   };
 

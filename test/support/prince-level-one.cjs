@@ -1,6 +1,6 @@
 "use strict";
 
-async function reachFatalGuard(page, frame) {
+async function dieAtFirstGuard(page, frame) {
   await frame.locator("canvas").click();
   await frame.waitForFunction(() => Phaser.GAMES[0]?.state.getCurrentState()?.kid?.alive, null, { timeout: 15000 });
 
@@ -23,4 +23,4 @@ async function reachFatalGuard(page, frame) {
   await travel("ArrowRight", () => !Phaser.GAMES[0].state.getCurrentState().kid.alive);
 }
 
-module.exports = { reachFatalGuard };
+module.exports = { dieAtFirstGuard };

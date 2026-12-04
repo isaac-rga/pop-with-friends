@@ -196,7 +196,14 @@ function preloadLevel() {
   }, { once: true });
   frame.addEventListener("carrera:retry", (event) => {
     const seconds = event.detail;
-    element("race-status").textContent = seconds > 0 ? `Reintento en ${seconds}…` : "Nivel 1 en marcha";
+    const status = element("race-status");
+    if (seconds === null) {
+      status.textContent = "Nivel 1 en marcha";
+    } else if (seconds === 0) {
+      status.textContent = "Reiniciando el nivel 1…";
+    } else {
+      status.textContent = `Reintento en ${seconds}…`;
+    }
   });
   frame.src = "jugar.html";
   // Keep the preload frame in layout so Phaser can run before the game is revealed.
