@@ -411,3 +411,19 @@ test("loss of page visibility closes an open channel and preserves the HTTPS hea
   assert.equal(await guest.evaluate(() => rtcFixture.channels[0].readyState), "closed");
   assert.equal(await host.evaluate(() => rtcFixture.config.length), 1);
 });
+
+test("an authority timeout after signaling returns both seats to HTTPS", { timeout: 34000 }, async (t) => {
+  const { guest, pages, race, assertDrawn, fallback } = await fixture(t, "timeout");
+  await race();
+  await assertDrawn();
+  const status = "**/api/carrera/room/direct/status";
+  await guest.route(status, async (route) => {
+    // Leave the request open past the browser's deadline.
+    await new Promise((resolve) => setTimeout(resolve, 1600));
+    await route.abort().catch(() => {});
+  }, { times: 1 });
+  const aborted = await guest.waitForEvent("requestfailed", (request) => request.url().endsWith("/room/direct/status"));
+  assert.match(aborted.failure().errorText, /ERR_ABORTED/);
+  await fallback();
+  for (const page of pages) assert(await page.getByRole("timer").isVisible());
+});
