@@ -587,11 +587,16 @@ async function checkRoomsAndStaleGhost(host, guest, guestName, hostName) {
   assert(!(await readScene(host)).hasPhysics);
 
   const location = (page, name, room) => page.getByText(`${name} · Habitación ${room}`, { exact: true });
-  let lastSample;
+  let lastRoomSevenRequest;
+  let replaying = false;
   await guest.route(ghostRequests, async (route) => {
-    const { sample } = route.request().postDataJSON();
-    if (sample?.pose?.room === 7) {
-      lastSample = sample;
+    const request = route.request();
+    const body = request.postDataJSON();
+    if (replaying) {
+      return route.continue({ postData: { ...body, sample: null } });
+    }
+    if (body.sample?.pose?.room === 7) {
+      lastRoomSevenRequest = request;
     }
     await route.continue();
   });
@@ -601,11 +606,13 @@ async function checkRoomsAndStaleGhost(host, guest, guestName, hostName) {
   await waitForGhost(host, null);
   assert.deepEqual((await readScene(host)).kid, hostStart.kid);
   assert.deepEqual((await readScene(host)).camera, hostStart.camera);
-  await guest.unroute(ghostRequests);
-
   // Repeating an actual old pose through the public API does not keep its location alive.
-  assert(lastSample);
-  let duplicates = 0;
+  assert(lastRoomSevenRequest);
+  const authorization = await lastRoomSevenRequest.headerValue("authorization");
+  assert(authorization);
+  const replayUrl = lastRoomSevenRequest.url();
+  const replayHeaders = { authorization, origin: new URL(replayUrl).origin };
+  const replayBody = lastRoomSevenRequest.postDataJSON();
   let lastHeartbeat;
   const observeHeartbeat = async (response) => {
     if (response.ok() && response.url().endsWith("/api/carrera/room")) {
@@ -613,19 +620,35 @@ async function checkRoomsAndStaleGhost(host, guest, guestName, hostName) {
     }
   };
   guest.on("response", observeHeartbeat);
-  await guest.route(ghostRequests, async (route) => {
-    const body = route.request().postDataJSON();
-    duplicates++;
-    await route.continue({ postData: { ...body, sample: lastSample } });
-  });
+  replaying = true;
   const signal = host.getByText("Señal intermitente", { exact: true });
   const replayStarted = performance.now();
   let staleAfterMs;
+  let duplicates;
   try {
-    await signal.waitFor({ timeout: 4000 });
-    staleAfterMs = Math.round(performance.now() - replayStarted);
+    // Schedule the fixture's replays independently of when Chromium exchanges live poses.
+    const completedReplays = Promise.all([0, 250, 500, 750, 1100].map(async (delay) => {
+      await wait(delay);
+      const reply = await guest.request.post(replayUrl, {
+        headers: replayHeaders,
+        data: replayBody,
+        maxRedirects: 0,
+        timeout: 1200 // Match Carrera's HTTPS request deadline.
+      });
+      try {
+        assert.equal(reply.status(), 200);
+        return performance.now() - replayStarted;
+      } finally {
+        await reply.dispose();
+      }
+    }));
+    const signalAt = signal.waitFor({ timeout: 4000 }).then(() => performance.now() - replayStarted);
+    const [signalElapsed, completedAt] = await Promise.all([signalAt, completedReplays]);
+    staleAfterMs = Math.round(signalElapsed);
+    duplicates = completedAt.filter((elapsed) => elapsed <= signalElapsed).length;
     assert(staleAfterMs >= 1300 && staleAfterMs < 3000);
     assert(duplicates > 3);
+    assert(completedAt.at(-1) <= signalElapsed, "The late replay must reach the server before the stale signal");
     assert(!(await location(host, guestName, 7).isVisible()));
     await waitForGhost(host, null);
     assert(lastHeartbeat.result.members.every(({ outcome }) => outcome === "racing"));
