@@ -91,6 +91,7 @@ async function check(browser, basePath) {
       await host.screenshot({ path: path.join(process.env.EVIDENCE_DIR, "carrera-room.png"), fullPage: true, mask: [host.getByLabel("Enlace de invitación")] });
       await third.screenshot({ path: path.join(process.env.EVIDENCE_DIR, "carrera-mobile.png"), fullPage: true, mask: [third.getByLabel("Enlace de invitación")] });
     }
+    await Promise.all([guestContext.close(), thirdContext.close()]);
     // Legacy plan links and persistence still use the same origin and storage key.
     await host.goto(base);
     await host.evaluate(() => localStorage.setItem("pop-planning-checks-v1", '{"r1":true}'));

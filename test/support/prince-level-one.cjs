@@ -2,12 +2,22 @@
 
 async function dieAtFirstGuard(page, frame) {
   await frame.locator("canvas").click();
-  await frame.waitForFunction(() => Phaser.GAMES[0]?.state.getCurrentState()?.kid?.alive, null, { timeout: 15000 });
+  await frame.waitForFunction(() => {
+    const game = Phaser.GAMES[0];
+    return game && !game.paused && game.state.getCurrentState()?.kid?.alive;
+  }, null, { timeout: 15000 });
 
   async function travel(key, destination) {
     await page.keyboard.down(key);
     try {
       await frame.waitForFunction(destination, null, { timeout: 15000 });
+    } catch (error) {
+      const snapshot = await frame.evaluate(() => {
+        const game = Phaser.GAMES[0];
+        const { kid } = game.state.getCurrentState();
+        return { paused: game.paused, room: kid.room, x: kid.charX, y: kid.charY, action: kid.action };
+      });
+      throw new Error(`Level 1 did not reach the expected position with ${key}: ${JSON.stringify(snapshot)}`, { cause: error });
     } finally {
       await page.keyboard.up(key);
     }
