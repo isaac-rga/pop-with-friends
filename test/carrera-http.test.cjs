@@ -77,13 +77,15 @@ test("enabling the local trial designates only the first Sala for both seats", a
     return fetch(base + "/room/direct/consent", {
       method: "POST",
       headers: {
-        Origin: requestOrigin, Authorization: "Bearer " + host.memberToken, "Content-Type": "application/json"
+        ...(requestOrigin ? { Origin: requestOrigin } : {}),
+        Authorization: "Bearer " + host.memberToken, "Content-Type": "application/json"
       },
       body: JSON.stringify({ accepted: true, revision: 1 })
     });
   }
   assert.equal((await consent(ordinary)).status, 404);
   assert.equal((await consent(designated, "https://outside.example")).status, 403);
+  assert.equal((await consent(designated, null)).status, 403);
 });
 
 test("simultaneous guests cannot claim a third seat", async (t) => {
@@ -189,7 +191,11 @@ async function racePair(t, options) {
       const route = action ? "/" + action : "";
       const response = await fetch(base + "/room" + route + (action === "ready" ? "?revision=" + revision : ""), {
         method: action && action !== "result" ? "POST" : "GET",
-        headers: { Authorization: "Bearer " + token, ...(body ? { "Content-Type": "application/json" } : {}) },
+        headers: {
+          Authorization: "Bearer " + token,
+          ...(action?.startsWith("direct/") ? { Origin: origin } : {}),
+          ...(body ? { "Content-Type": "application/json" } : {})
+        },
         ...(body ? { body: JSON.stringify(body) } : {})
       });
       return { status: response.status, body: await response.json(), cache: response.headers.get("cache-control") };

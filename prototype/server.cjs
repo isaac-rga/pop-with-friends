@@ -149,6 +149,9 @@ function createPrototypeServer({ basePath = "", now = () => performance.now(), g
       } else if (request.method === "GET" && pathname === "/api/carrera/room/result") {
         json(response, 200, rooms.snapshot(token, "result"));
       } else if (request.method === "POST" && direct && signaling && !url.search) {
+        if (request.headers.origin !== `http://${host}` || request.headers["sec-fetch-site"] === "cross-site") {
+          throw new RoomError(403, "same_origin_only", "Abre la sala desde el mismo origen.");
+        }
         signaling.authorize(token);
         const description = direct === "offer" || direct === "answer";
         const fields = direct === "consent" ? ["accepted", "revision"] : ["raceId", "attemptId"];
