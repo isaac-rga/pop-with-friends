@@ -112,6 +112,37 @@ async function waitReady(page) {
   await page.locator("#ready:enabled").waitFor();
 }
 
+async function checkSlowHostPreload(browser, base) {
+  const context = await browser.newContext({ ignoreHTTPSErrors: useSitesWorker });
+  const host = await context.newPage();
+  host.setDefaultTimeout(10000);
+  let releaseMap;
+  const deferredMap = new Promise((resolve) => { releaseMap = resolve; });
+  try {
+    await host.clock.install();
+    await host.route("**/assets/maps/level1.json", async (route) => {
+      await deferredMap;
+      await route.continue();
+    });
+    await host.goto(base + "carrera.html");
+    await Promise.all([
+      host.waitForRequest("**/assets/maps/level1.json"),
+      takeSeat(host, hostName, "Crear sala")
+    ]);
+    const invitation = await host.getByLabel("Enlace de invitación").inputValue();
+    await host.clock.fastForward(21000);
+    assert(await ready(host).isDisabled());
+    await host.getByText("El nivel 1 está tardando más de lo habitual.", { exact: true }).waitFor({ timeout: 3000 });
+    releaseMap();
+    await waitReady(host);
+    assert(await host.getByLabel("Enlace de invitación").inputValue() === invitation);
+    assert.equal(await host.getByRole("list", { name: "Jugadores" }).getByRole("listitem").count(), 1);
+  } finally {
+    releaseMap();
+    await context.close();
+  }
+}
+
 async function alignClock(page) {
   let best;
   for (let i = 0; i < 8; i++) {
@@ -1157,6 +1188,28 @@ async function run() {
       }
       const base = runtime ? runtime.base : `http://127.0.0.1:${server.address().port}${basePath}/`;
       try {
+        if (!ghostOnly) {
+          await checkSlowHostPreload(browser, base);
+          const map = "**/assets/maps/level1.json";
+          await pair(browser, base, async (host, guest, invitation) => {
+            await guest.getByText("No se pudo cargar el nivel 1. Falló la carga del mapa.", { exact: true }).waitFor({ timeout: 3000 });
+            assert(await ready(guest).isDisabled());
+            await waitReady(host);
+            await ready(host).click();
+            await host.getByText("Esperando a que tu rival pulse Listo.").waitFor();
+            assert.equal(await guest.evaluate(() => window.raceTicks.length), 0);
+            await guest.unroute(map);
+            await guest.getByRole("button", { name: "Reintentar carga" }).click();
+            await waitReady(guest);
+            assert(guest.url() === invitation);
+            await host.getByText("Esperando a que tu rival pulse Listo.").waitFor();
+            await ready(guest).click();
+            for (const page of [host, guest]) {
+              await page.getByText("Nivel 1 en marcha", { exact: true }).waitFor();
+              assert.equal(await page.evaluate(() => window.raceStarts), 1);
+            }
+          }, { configureGuest: (page) => page.route(map, (route) => route.abort()) });
+        }
         await pair(browser, base, async (host, guest) => {
           await startRace(host, guest);
           if (useSitesWorker) {
@@ -1215,14 +1268,6 @@ async function run() {
               await route.continue();
             }) });
         }
-        await pair(browser, base, async (host, guest) => {
-          await guest.getByText("No se pudo cargar el nivel 1.", { exact: false }).waitFor();
-          assert(await ready(guest).isDisabled());
-          await waitReady(host);
-          await ready(host).click();
-          await host.getByText("Esperando a que tu rival pulse Listo.").waitFor();
-          assert.equal(await guest.evaluate(() => window.raceTicks.length), 0);
-        }, { configureGuest: (page) => page.route("**/assets/maps/level1.json", (route) => route.abort()) });
         for (const role of ["host", "guest"]) {
           await pair(browser, base, (host, guest) => cancelBeforeStart(host, guest,
             { role, action: (page) => page.reload() }, async () => {}));

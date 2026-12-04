@@ -78,18 +78,17 @@
             game.state.add("Preloader", PrinceJS.Preloader);
             game.state.add("Game", PrinceJS.Game);
           }
+          game.state.add("Title", PrinceJS.Title);
+          game.state.add("EndTitle", PrinceJS.EndTitle);
+          game.state.add("Credits", PrinceJS.Credits);
+          game.state.add("Cutscene", PrinceJS.Cutscene);
+          game.state.start("Boot");
         } catch (error) {
           if (!carrera) {
             throw error;
           }
-          frame.dispatchEvent(new CustomEvent("carrera:failed"));
-          return;
+          frame.dispatchEvent(new CustomEvent("carrera:failed", { detail: "boot" }));
         }
-        game.state.add("Title", PrinceJS.Title);
-        game.state.add("EndTitle", PrinceJS.EndTitle);
-        game.state.add("Credits", PrinceJS.Credits);
-        game.state.add("Cutscene", PrinceJS.Cutscene);
-        game.state.start("Boot");
       };
     </script>
   </body>

@@ -5,6 +5,12 @@ import { RACE_LIMIT_MS, RACE_SIGNAL_MS, formatRaceTime, roundMarkToTenths } from
 const client = createRoomClient();
 const element = (id) => document.getElementById(id);
 const roleNames = { host: "Anfitrión", guest: "Invitado" };
+const levelLoadingMessage = "Cargando el nivel 1…";
+const levelFailureMessages = new Map([
+  ["boot", "Falló el inicio del juego."],
+  ["asset", "Falló la carga de un recurso del juego."],
+  ["map", "Falló la carga del mapa."]
+]);
 const ghostModes = {
   connecting: "Conectando por WebRTC",
   direct: "WebRTC directo",
@@ -25,7 +31,7 @@ let frame;
 let ghost;
 let role;
 let prepared = false;
-let failed = false;
+let levelLoadIssue = false;
 let started = false;
 let leaving = false;
 let pendingReady = null;
@@ -254,8 +260,8 @@ function render(room) {
     renderRaceResult(room);
   } else if (room.phase === "countdown") {
     element("preparation").textContent = `Salida en ${Math.ceil(room.remainingMs / 1000)}…`;
-  } else if (!failed) {
-    element("preparation").textContent = !prepared ? "Cargando el nivel 1…" :
+  } else if (!levelLoadIssue) {
+    element("preparation").textContent = !prepared ? levelLoadingMessage :
       self?.ready ? "Esperando a que tu rival pulse Listo." :
       room.cancelled ? "Preparación cancelada. Ambos deben pulsar Listo de nuevo." : "Nivel 1 cargado.";
   }
@@ -305,7 +311,7 @@ async function refresh() {
           watchResultOnly();
         }
         room = await client.result();
-      } else if (error.code === "resume_required" && !leaving && !failed && !started && client.canResume(invitation)) {
+      } else if (error.code === "resume_required" && !leaving && !started && client.canResume(invitation)) {
         pendingReady = null;
         consentConnection++;
         consentRevision = 0;
@@ -354,24 +360,19 @@ async function refresh() {
       }
     } else if (closed) {
       ghost.stop();
+      element("retry-level").hidden = true;
       element("preparation").textContent = error.message;
       element("new-room").hidden = false;
-    } else if (!failed) {
+    } else {
       element("connection").textContent = "No se pudo actualizar la sala. Se volverá a intentar.";
     }
   }
-  if (!leaving && !closed && !failed && !resultShown) {
+  if (!leaving && !closed && !resultShown) {
     timer = window.setTimeout(refresh, started || resultOnly ? 250 : 100);
   }
 }
 
-function preloadLevel({ directGhost, interpolateGhost }) {
-  frame = document.createElement("iframe");
-  frame.className = "race-frame preloading";
-  frame.title = "Nivel 1 de Carrera";
-  frame.tabIndex = -1;
-  frame.setAttribute("aria-hidden", "true");
-  frame.setAttribute("data-carrera-level", "");
+function prepareRoomGame({ directGhost, interpolateGhost }) {
   const trial = directGhost === true && {
     role,
     request: client.signalGhost,
@@ -390,33 +391,68 @@ function preloadLevel({ directGhost, interpolateGhost }) {
   if (trial) {
     directConsent.addEventListener("change", changeDirectConsent);
   }
-  ghost = createGhostExchange(frame, client.exchangeGhost, element("rival-room"), (intermittent) => {
+  element("retry-level").addEventListener("click", () => preloadLevel(trial));
+  preloadLevel(trial);
+}
+
+function preloadLevel(trial) {
+  if (prepared || closed || leaving) {
+    return;
+  }
+  ghost?.stop();
+  frame?.remove();
+  levelLoadIssue = false;
+  const preparation = element("preparation");
+  const retry = element("retry-level");
+  preparation.textContent = levelLoadingMessage;
+  retry.hidden = true;
+  const loadingFrame = document.createElement("iframe");
+  loadingFrame.className = "race-frame preloading";
+  loadingFrame.title = "Nivel 1 de Carrera";
+  loadingFrame.tabIndex = -1;
+  loadingFrame.setAttribute("aria-hidden", "true");
+  loadingFrame.setAttribute("data-carrera-level", "");
+  frame = loadingFrame;
+  ghost = createGhostExchange(loadingFrame, client.exchangeGhost, element("rival-room"), (intermittent) => {
     if (visualIntermittent !== intermittent) {
       visualIntermittent = intermittent;
       paintRaceSignal();
     }
   }, trial);
-  const loadingTimeout = window.setTimeout(markFailed, 20000);
-  function markFailed() {
-    window.clearTimeout(loadingTimeout);
-    failed = true;
-    prepared = false;
-    pendingReady = null;
-    element("ready").disabled = true;
-    element("preparation").textContent = "No se pudo cargar el nivel 1. Crea una sala nueva para volver a intentarlo.";
-    ghost.stop();
-    client.leave().catch(() => {});
+  if (trial) {
+    ghost.allowDirect(directConsent.checked && !directConsent.disabled);
   }
-  frame.addEventListener("carrera:failed", markFailed, { once: true });
-  frame.addEventListener("carrera:loaded", () => {
+
+  function showLoadIssue(message) {
+    if (frame === loadingFrame && !leaving && !closed && !prepared) {
+      levelLoadIssue = true;
+      preparation.textContent = message;
+      retry.hidden = false;
+    }
+  }
+  const loadingTimeout = window.setTimeout(() => {
+    showLoadIssue("El nivel 1 está tardando más de lo habitual.");
+  }, 20000);
+  let loadFailed = false;
+  loadingFrame.addEventListener("carrera:failed", ({ detail }) => {
     window.clearTimeout(loadingTimeout);
-    prepared = !failed;
+    loadFailed = true;
+    const reason = levelFailureMessages.get(detail);
+    showLoadIssue(reason ? `No se pudo cargar el nivel 1. ${reason}` : "No se pudo cargar el nivel 1.");
   }, { once: true });
-  frame.addEventListener("carrera:playing", () => {
+  loadingFrame.addEventListener("carrera:loaded", () => {
+    window.clearTimeout(loadingTimeout);
+    if (frame === loadingFrame && !leaving && !closed && !loadFailed) {
+      levelLoadIssue = false;
+      prepared = true;
+      retry.hidden = true;
+    }
+  }, { once: true });
+  loadingFrame.addEventListener("carrera:playing", () => {
     element("race-status").textContent = "Nivel 1 en marcha";
   }, { once: true });
-  frame.addEventListener("carrera:finish", finishRace, { once: true });
-  frame.addEventListener("carrera:retry", (event) => {
+  loadingFrame.addEventListener("carrera:finish", finishRace, { once: true });
+  loadingFrame.addEventListener("carrera:retry", (event) => {
     const seconds = event.detail;
     const status = element("race-status");
     if (seconds === null) {
@@ -427,9 +463,9 @@ function preloadLevel({ directGhost, interpolateGhost }) {
       status.textContent = `Reintento en ${seconds}…`;
     }
   });
-  frame.src = "jugar.html";
+  loadingFrame.src = "jugar.html";
   // Keep the preload frame in layout so Phaser can run before the game is revealed.
-  element("race-game").append(frame);
+  element("race-game").append(loadingFrame);
 }
 
 element("ready").addEventListener("click", () => {
@@ -485,7 +521,7 @@ function showRoom(result) {
   element("entry").hidden = true;
   element("room").hidden = false;
   element("room-title").focus();
-  preloadLevel(result.room);
+  prepareRoomGame(result.room);
   timer = window.setTimeout(refresh, 100);
 }
 
