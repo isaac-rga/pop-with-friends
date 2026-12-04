@@ -31,6 +31,14 @@ Invoca un skill por su nombre, por ejemplo `$grill-with-docs`, `$to-spec`, `$to-
 
 El flujo disponible es aclarar el diseño con `grill-with-docs` y `domain-modeling`, sintetizar con `to-spec`, dividir con `to-tickets` e implementar con `implement`, `tdd` y `code-review` cuando se autorice. Cada etapa conserva las aprobaciones de diseño, división y puntos de prueba que pide el skill, salvo que el usuario ya las haya dado. `setup-matt-pocock-skills` ya tiene configurado el tracker local y el contexto único; no hace falta repetirlo por sesión.
 
+### Modern Web Guidance
+
+Consulta [`modern-web-guidance`](.agents/skills/modern-web-guidance/SKILL.md) al empezar a implementar o revisar cambios de CSS y layout, comportamiento del navegador, accesibilidad, HTML o Web APIs del cliente. Usa las guías pertinentes para decidir la solución y revisa su aplicación antes de cerrar el cambio. Esta consulta complementa el flujo de Matt Pocock, incluidas sus fases de diseño, pruebas y revisión.
+
+Usa **Baseline Widely available** como objetivo. Comprueba la compatibilidad en Safari y Chromium y, cuando cambie el comportamiento del navegador, verifica en ambos si están disponibles. Si una API queda fuera de Baseline, conserva un fallback compatible o elige un patrón más estable. Mantén desactivadas las funciones volátiles y los Origin Trials.
+
+Sigue el [procedimiento local de consulta](.agents/skills/modern-web-guidance/README.md), que prevalece sobre los comandos `@latest` del texto original. Lee las guías locales o usa únicamente `search` y `retrieve` de la CLI fijada, con telemetría desactivada y consultas genéricas que omitan código, rutas y datos del proyecto.
+
 ## Comprobaciones
 
 Lee `package.json` antes de proponer comandos. El sitio del juego es estático; el prototipo de Sala añade un servidor local Node independiente. No hay typecheck ni build configurados. No informes que pasaron pruebas inexistentes.
