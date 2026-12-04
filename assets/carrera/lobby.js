@@ -16,8 +16,9 @@ function readTrialLink() {
 
 let trialAdmission = readTrialLink();
 let invitation = new URLSearchParams(window.location.hash.slice(1)).get("invitation");
-const trialRecovery = invitation === null && window.history.state?.carreraTrial === true;
-const client = createRoomClient({ trialRoom: trialAdmission !== undefined || trialRecovery });
+const storedTrialRole = window.history.state?.carreraTrialRole;
+const trialRecovery = invitation === null && ["host", "guest"].includes(storedTrialRole);
+const client = createRoomClient({ trialRole: trialAdmission?.role ?? (trialRecovery ? storedTrialRole : undefined) });
 const element = (id) => document.getElementById(id);
 const roleNames = { host: "Anfitrión", guest: "Invitado" };
 const levelLoadingMessage = "Cargando el nivel 1…";
@@ -533,7 +534,7 @@ function showRoom(result) {
   if (result.room.trialRoom === true) {
     trialAdmission = null;
     element("room-title").textContent = "Sala de prueba";
-    window.history.replaceState({ carreraTrial: true }, "");
+    window.history.replaceState({ carreraTrialRole: result.role }, "");
   } else if (role === "host") {
     const link = new URL("carrera.html", window.location.href);
     link.hash = new URLSearchParams({ invitation }).toString();
@@ -568,7 +569,7 @@ if (trialAdmission !== undefined || trialRecovery) {
     const isHost = trialAdmission.role === "host";
     element("entry-description").textContent = isHost
       ? "Elige un nombre para crear la sala de prueba."
-      : "Elige un nombre para tomar tu asiento en la sala de prueba.";
+      : "Cuando el anfitrión cree la sala de prueba, elige un nombre para tomar tu asiento.";
     element("submit").textContent = isHost ? "Crear sala de prueba" : "Entrar a la sala de prueba";
   } else {
     element("entry").hidden = true;
@@ -598,18 +599,13 @@ element("entry-form").addEventListener("submit", async (event) => {
   try {
     const name = element("name").value;
     if (trialAdmission) {
-      const { role, invitation } = trialAdmission;
-      showRoom(await client.joinTrial(role, invitation, name));
+      showRoom(await client.joinTrial(trialAdmission.invitation, name));
     } else if (trialAdmission === undefined && !trialRecovery) {
       showRoom(invitation === null ? await client.create(name) : await client.join(invitation, name));
     }
   } catch (error) {
     showError(error.message || "No se pudo conectar con la sala. Inténtalo de nuevo.");
-    const terminal = ["room_closed", "already_started"].includes(error.code) ||
-      (trialAdmission && error.code === "invalid_invitation");
-    if (terminal && trialAdmission) {
-      trialAdmission = null;
-    }
+    const terminal = ["room_closed", "already_started"].includes(error.code);
     element("submit").disabled = terminal;
     element("new-room").hidden = !terminal;
   }

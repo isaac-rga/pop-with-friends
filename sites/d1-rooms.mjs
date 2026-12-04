@@ -7,22 +7,24 @@ const ROOM_LIMIT = 128;
 const CREATION_LIMIT = 12;
 const CREATION_WINDOW_SECONDS = 60;
 const ATTEMPTS = 8;
+const TRIAL_ROOM = "json_extract(state, '$.trialRoom') = 1";
+const ORDINARY_ROOM = "json_extract(state, '$.trialRoom') IS NOT 1";
 const TRIAL_HOST = `
   SELECT 1 FROM carrera_trial_admission WHERE slot = 1
     AND host_invitation = ? AND expires_at > ${D1_NOW} AND room_id IS NULL
 `;
 const ROOM_LOOKUP = {
-  invitation: "id = ? AND json_extract(state, '$.trialRoom') IS NOT 1",
+  invitation: `id = ? AND ${ORDINARY_ROOM}`,
   seat: "(host_seat = ? OR guest_seat = ?)",
   trialGuest: `
     id = (SELECT room_id FROM carrera_trial_admission WHERE slot = 1
       AND guest_invitation = ? AND expires_at > ${D1_NOW})
-    AND json_extract(state, '$.trialRoom') = 1
+    AND ${TRIAL_ROOM}
     AND json_extract(state, '$.trialGuestClaimed') IS NOT 1
   `,
   trialResume: `
     id = (SELECT room_id FROM carrera_trial_admission WHERE slot = 1)
-    AND json_extract(state, '$.trialRoom') = 1
+    AND ${TRIAL_ROOM}
     AND EXISTS (
       SELECT 1 FROM json_each(state, '$.members')
       WHERE json_extract(value, '$.resumeToken') = ?
@@ -39,13 +41,14 @@ async function digest(token) {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-async function issue(count) {
+async function issue(count, recoveryHash) {
   const tokens = Array.from({ length: count }, () => randomToken(32));
   const hashes = await Promise.all(tokens.map(digest));
   const byHash = new Map(hashes.map((hash, i) => [hash, tokens[i]]));
+  const credentials = recoveryHash === undefined ? hashes : [recoveryHash, ...hashes];
   let next = 0;
   return {
-    next: () => hashes[next++],
+    next: () => credentials[next++],
     expose(result) {
       if (!result.memberToken) {
         return result;
@@ -72,35 +75,37 @@ export class D1Rooms {
     this.database = database;
   }
 
-  async create(name, trialInvitation) {
-    const trialRoom = trialInvitation !== undefined;
-    const admission = trialRoom ? [await digest(trialInvitation)] : [];
+  async create(name, trial) {
+    const trialRoom = trial !== undefined;
+    const admission = trialRoom ? await digest(trial.invitation) : null;
+    const limit = trialRoom ? `
+      EXISTS (${TRIAL_HOST}) AND NOT EXISTS (
+        SELECT 1 FROM carrera_rooms WHERE ${TRIAL_ROOM} AND expires_at > ${D1_NOW}
+      )
+    ` : `
+      (SELECT count(*) FROM carrera_rooms WHERE ${ORDINARY_ROOM}) < ?
+      AND (SELECT count(*) FROM carrera_rooms WHERE ${ORDINARY_ROOM} AND created_at > ${D1_NOW} - ?) < ?
+    `;
     const invitation = randomToken(24);
     const id = await digest(invitation);
-    const keys = await issue(2);
+    const keys = await issue(trialRoom ? 1 : 2, trial?.recoveryHash);
     const rooms = new Rooms(() => 0, (size) => size === 24 ? id : keys.next());
     // Creation and pruning are serialized by D1. The deadline and first heartbeat use DB time.
     const { role, room, memberToken, resumeToken } = rooms.create(name, { interpolateGhost: true, trialRoom });
     const state = JSON.stringify(rooms.state(id));
     const statements = [
       trialRoom ? this.database.prepare(`
-        DELETE FROM carrera_rooms WHERE expires_at <= ${D1_NOW} AND EXISTS (${TRIAL_HOST})
-      `).bind(...admission) : this.expiredRooms(),
+        DELETE FROM carrera_rooms WHERE expires_at <= ${D1_NOW} AND ${TRIAL_ROOM} AND EXISTS (${TRIAL_HOST})
+      `).bind(admission) : this.expiredRooms(),
       this.database.prepare(`
         INSERT INTO carrera_rooms (id, state, host_seat, expires_at, created_at)
         SELECT ?, json_set(?, '$.members[0].availableUntil',
           ${D1_NOW} + json_extract(?, '$.members[0].availableUntil')), ?, ${D1_NOW} + ?, ${D1_NOW}
-        WHERE (SELECT count(*) FROM carrera_rooms) < ?
-          AND (SELECT count(*) FROM carrera_rooms WHERE created_at > ${D1_NOW} - ?) < ?
-          ${trialRoom ? `AND EXISTS (${TRIAL_HOST})` : ""}
+        WHERE ${limit}
       `).bind(
-        id, state, state, memberToken, TTL_MS, ROOM_LIMIT,
-        CREATION_WINDOW_SECONDS * 1000, CREATION_LIMIT, ...admission
-      ),
-      this.database.prepare(`
-        SELECT count(*) AS retained ${trialRoom ? `, EXISTS (${TRIAL_HOST}) AS authorized` : ""}
-        FROM carrera_rooms
-      `).bind(...admission)
+        id, state, state, memberToken, TTL_MS,
+        ...(trialRoom ? [admission] : [ROOM_LIMIT, CREATION_WINDOW_SECONDS * 1000, CREATION_LIMIT])
+      )
     ];
     if (trialRoom) {
       // Only the transaction that inserted this room can consume the host invitation.
@@ -108,10 +113,12 @@ export class D1Rooms {
         UPDATE carrera_trial_admission SET room_id = ?
         WHERE slot = 1 AND EXISTS (SELECT 1 FROM carrera_rooms WHERE id = ? AND host_seat = ?)
       `).bind(id, id, memberToken));
+    } else {
+      statements.push(this.database.prepare(`SELECT count(*) AS retained FROM carrera_rooms WHERE ${ORDINARY_ROOM}`));
     }
     const [, inserted, capacity] = await this.database.batch(statements);
     if (inserted.meta.changes !== 1) {
-      if (trialRoom && !capacity.results[0].authorized) {
+      if (trialRoom) {
         throw invalidInvitation();
       }
       if (capacity.results[0].retained >= ROOM_LIMIT) {
@@ -125,34 +132,43 @@ export class D1Rooms {
   }
 
   async join(invitation, name) {
-    return this.change("invitation", invitation, 2, (room, row) => room.join(row.id, name));
+    return this.change("invitation", await digest(invitation), 2, (room, row) => room.join(row.id, name));
   }
 
-  async joinTrial(invitation, name) {
-    return this.change("trialGuest", invitation, 2, (room, row) => {
+  async joinTrial(name, { invitation, recoveryHash }) {
+    return this.change("trialGuest", await digest(invitation), 1, (room, row) => {
+      const state = room.state(row.id);
+      if (state.members.some((member) => member.resumeToken === recoveryHash)) {
+        throw new RoomError(400, "invalid_request", "Solicitud no válida.");
+      }
       const joined = room.join(row.id, name);
       // The invitation stays spent even if the guest's reservation later expires.
-      room.state(row.id).trialGuestClaimed = true;
+      state.trialGuestClaimed = true;
       return joined;
-    });
+    }, recoveryHash);
   }
 
   async resume(invitation, resumeToken) {
     const hash = await digest(resumeToken);
     const kind = invitation === undefined ? "trialResume" : "invitation";
-    const result = await this.change(kind, invitation ?? hash, 1, (room, row) => room.resume(row.id, hash));
-    return { ...result, resumeToken };
+    const scopeHash = invitation === undefined ? hash : await digest(invitation);
+    const result = await this.change(kind, scopeHash, 1, (room, row) => room.resume(row.id, hash));
+    return kind === "trialResume" ? result : { ...result, resumeToken };
   }
 
-  async snapshot(token, action, details) {
+  async snapshot(token, action, { secure, ...details }) {
     const hash = await digest(token);
-    return this.change("seat", hash, 0, (room) => room.snapshot(hash, action, details));
+    return this.change("seat", hash, 0, (room, row) => {
+      if (!secure && room.state(row.id).trialRoom === true) {
+        throw new RoomError(403, "https_required", "Abre la sala de prueba por HTTPS.");
+      }
+      return room.snapshot(hash, action, details);
+    });
   }
 
-  async change(kind, credential, newTokens, operation) {
+  async change(kind, hash, newTokens, operation, recoveryHash) {
     const byInvitation = kind === "invitation" || kind === "trialGuest";
     const lookup = ROOM_LOOKUP[kind];
-    const hash = byInvitation ? await digest(credential) : credential;
     const values = kind === "seat" ? [hash, hash] : [hash];
     for (let i = 0; i < ATTEMPTS; i++) {
       // The binding (without a replica session) reads the primary. The version check
@@ -168,7 +184,7 @@ export class D1Rooms {
         throw new RoomError(401, "not_a_member", "El asiento ya no está disponible.");
       }
 
-      const keys = await issue(newTokens);
+      const keys = await issue(newTokens, recoveryHash);
       const rooms = new Rooms(() => row.now, keys.next);
       rooms.restore(row.id, JSON.parse(row.state));
       let result;

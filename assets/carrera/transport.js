@@ -1,23 +1,28 @@
-export function createRoomClient({ trialRoom = false } = {}) {
+export function createRoomClient({ trialRole } = {}) {
   const base = new URL("api/carrera/", window.location.href);
   let memberToken;
+  let trialProof;
+
+  const recoveryStorage = () => trialRole ? window.sessionStorage : window.localStorage;
 
   function recoveryKey(invitation) {
-    return trialRoom ? "pop-carrera-trial-resume" : "pop-carrera-resume:" + invitation;
+    return trialRole ? "pop-carrera-trial-resume:" + trialRole : "pop-carrera-resume:" + invitation;
   }
 
   function recoveryToken(invitation) {
     try {
-      const storage = trialRoom ? window.sessionStorage : window.localStorage;
-      return storage.getItem(recoveryKey(invitation));
+      return recoveryStorage().getItem(recoveryKey(invitation)) ?? trialProof ?? null;
     } catch {
-      return null;
+      return trialProof ?? null;
     }
   }
 
   function remember(invitation, token) {
+    if (trialRole) {
+      trialProof = token;
+    }
     try {
-      const storage = trialRoom ? window.sessionStorage : window.localStorage;
+      const storage = recoveryStorage();
       if (token) {
         storage.setItem(recoveryKey(invitation), token);
       } else {
@@ -28,7 +33,14 @@ export function createRoomClient({ trialRoom = false } = {}) {
     }
   }
 
+  function requireTrialHttps() {
+    if (trialRole && base.protocol !== "https:") {
+      throw new Error("Abre la sala de prueba por HTTPS.");
+    }
+  }
+
   async function request(route, { body, method = "GET", keepalive = false, token = memberToken } = {}) {
+    requireTrialHttps();
     const response = await fetch(new URL(route, base), {
       method,
       keepalive,
@@ -58,8 +70,24 @@ export function createRoomClient({ trialRoom = false } = {}) {
 
   function connect(invitation, result) {
     memberToken = result.memberToken;
-    remember(invitation, result.resumeToken);
+    if (!trialRole) {
+      remember(invitation, result.resumeToken);
+    }
     return { invitation, role: result.role, room: result.room };
+  }
+
+  async function resume(invitation) {
+    try {
+      const result = await request(trialRole ? "trial/resume" : "resume", {
+        method: "POST", body: trialRole ? undefined : { invitation }, token: recoveryToken(invitation)
+      });
+      return connect(invitation, result);
+    } catch (error) {
+      if (["seat_unavailable", "room_closed", "already_started", "invalid_invitation"].includes(error.code)) {
+        remember(invitation, null);
+      }
+      throw error;
+    }
   }
 
   return {
@@ -74,24 +102,32 @@ export function createRoomClient({ trialRoom = false } = {}) {
       const result = await request("join", { method: "POST", body: { invitation, name } });
       return connect(invitation, result);
     },
-    async joinTrial(role, invitation, name) {
-      const result = await request(`trial/${role}`, { method: "POST", body: { invitation, name } });
-      return connect(null, result);
-    },
-    async resume(invitation) {
+    async joinTrial(invitation, name) {
+      requireTrialHttps();
+      const proof = recoveryToken(null) ?? btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))))
+        .replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+      remember(null, proof);
+      window.history.replaceState({ carreraTrialRole: trialRole }, "");
+      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(proof));
+      const recoveryHash = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
       try {
-        const result = await request(trialRoom ? "trial/resume" : "resume", {
-          method: "POST", body: trialRoom ? undefined : { invitation }, token: recoveryToken(invitation)
+        const result = await request(`trial/${trialRole}`, {
+          method: "POST", body: { invitation, name, recoveryHash }
         });
-        return connect(invitation, result);
+        return connect(null, result);
       } catch (error) {
-        if (["seat_unavailable", "room_closed", "already_started", "invalid_invitation"].includes(error.code) ||
-            (trialRoom && error.code === "not_a_member")) {
-          remember(invitation, null);
+        // The seat may already be assigned if the admission response was lost.
+        if (!error.code || ["invalid_invitation", "unavailable", "room_busy"].includes(error.code)) {
+          try {
+            return await resume(null);
+          } catch {
+            // Preserve the admission error so the user can retry the original link.
+          }
         }
         throw error;
       }
     },
+    resume,
     updatePreparation(action) {
       return request(`room/${action}`, { method: "POST" });
     },

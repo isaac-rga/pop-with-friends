@@ -121,6 +121,24 @@ async function checkTrialAdmission(browser, runtime) {
   const map = "**/assets/maps/level1.json";
   const requests = [];
   try {
+    const insecure = await sitesRuntime.openRuntime();
+    const httpPage = await contexts[0].newPage();
+    try {
+      let requestedAdmission = false;
+      httpPage.on("request", (request) => {
+        if (new URL(request.url()).pathname.startsWith("/api/carrera/")) {
+          requestedAdmission = true;
+        }
+      });
+      await httpPage.goto(insecure.base + "carrera.html#trial=host." + invitations.host);
+      await httpPage.getByLabel("Tu nombre").fill(hostName);
+      await httpPage.locator("#submit").click();
+      await httpPage.getByText("Abre la sala de prueba por HTTPS.", { exact: true }).waitFor();
+      assert.equal(requestedAdmission, false);
+    } finally {
+      await httpPage.close();
+      await insecure.close();
+    }
     for (const [page, role, name] of [[host, "host", hostName], [guest, "guest", guestName]]) {
       page.on("request", (request) => {
         const url = request.url();
@@ -129,6 +147,16 @@ async function checkTrialAdmission(browser, runtime) {
           containedInvitation: Object.values(invitations).some((token) => url.includes(token))
         });
       });
+      // Commit admission on the real Worker and simulate losing just the reply.
+      await page.route("**/api/carrera/trial/" + role, async (route) => {
+        const response = await route.fetch();
+        try {
+          assert.equal(response.status(), 201);
+        } finally {
+          await response.dispose();
+          await route.abort();
+        }
+      }, { times: 1 });
       await page.route(map, (route) => route.abort());
       await page.goto(base + "carrera.html#trial=" + role + "." + invitations[role]);
       await page.getByRole("heading", { name: "Sala de prueba" }).waitFor({ timeout: 5000 });
@@ -161,8 +189,16 @@ async function checkTrialAdmission(browser, runtime) {
     for (const role of ["host", "guest"]) {
       assert.equal(requests.filter(({ route }) => route === "/api/carrera/trial/" + role).length, 1);
     }
-    console.log(JSON.stringify({ check: "trial-admission", contexts: 2, transport: "HTTPS",
-      bothRolesRetriedLoad: true, bothRolesReloaded: true, bothRolesPlaying: true }));
+    assert.equal(requests.filter(({ route }) => route === "/api/carrera/trial/resume").length, 4);
+    console.log(JSON.stringify({ check: "trial-admission", contexts: 2, transport: "HTTPS", blockedCleartext: true,
+      bothRolesRecoveredLostReply: true, bothRolesRetriedLoad: true, bothRolesReloaded: true, bothRolesPlaying: true }));
+  } catch (error) {
+    // Playwright navigation errors can include the full URL passed to goto.
+    for (const invitation of Object.values(invitations)) {
+      error.message = error.message.replaceAll(invitation, "[invitación omitida]");
+      error.stack = error.stack?.replaceAll(invitation, "[invitación omitida]");
+    }
+    throw error;
   } finally {
     await Promise.all(contexts.map((context) => context.close()));
   }
@@ -1263,7 +1299,7 @@ async function run() {
       }
       const base = runtime ? runtime.base : `http://127.0.0.1:${server.address().port}${basePath}/`;
       try {
-        if (runtime && !ghostOnly) {
+        if (runtime && (!ghostOnly || trialAdmissionOnly)) {
           await checkTrialAdmission(browser, runtime);
         }
         if (trialAdmissionOnly) {
