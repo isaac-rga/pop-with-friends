@@ -169,11 +169,11 @@ export class D1Rooms {
 
   async direct(token, action, input) {
     const hash = await digest(token);
-    return this.change("seat", hash, 0, (rooms, row) => {
+    return this.change("seat", hash, 0, (rooms, row, clock, write) => {
       const room = rooms.state(row.id);
       if (room.trialRoom === true) rooms.advance(room, row.now);
       const member = room.members.find((seat) => seat.memberToken === hash);
-      return transitionDirect(room, member, row.now, action, input);
+      return transitionDirect(room, member, clock, action, input, write);
     });
   }
 
@@ -188,7 +188,7 @@ export class D1Rooms {
       // The binding (without a replica session) reads the primary. The version check
       // serializes this transition with other isolates, including GET heartbeats.
       const row = await this.database.prepare(`
-        SELECT id, state, version, host_seat, guest_seat, ${D1_NOW} AS now FROM carrera_rooms
+        SELECT id, state, version, host_seat, guest_seat, expires_at, ${D1_NOW} AS now FROM carrera_rooms
         WHERE ${lookup} AND expires_at > ${D1_NOW}
       `).bind(...values).first();
       if (!row) {
@@ -203,35 +203,37 @@ export class D1Rooms {
       const state = JSON.parse(row.state);
       const scope = state.direct?.scope;
       const rtcEnabled = this.authority?.enabled;
+      const clock = { now: row.now, expiresAt: row.expires_at };
       rooms.restore(row.id, state);
-      if (state.trialRoom) reconcileDirect(state, row.now, rtcEnabled);
+      if (state.trialRoom) reconcileDirect(state, clock, rtcEnabled);
       let result;
       let rejection;
+      const write = {};
       try {
-        result = operation(rooms, row);
+        result = operation(rooms, row, clock, write);
       } catch (error) {
         if (!(error instanceof RoomError)) {
           throw error;
         }
         rejection = error;
+        delete write.before;
       }
       if (state.trialRoom) {
         for (const member of state.members) {
           const previous = member.role === "host" ? row.host_seat : row.guest_seat;
           if (member.directConsent && member.memberToken !== previous) delete member.directConsent;
         }
-        reconcileDirect(state, row.now, rtcEnabled);
+        reconcileDirect(state, clock, rtcEnabled);
       }
       const updated = JSON.stringify(state);
       if (updated !== row.state) {
-        const armUntil = result?.arm?.armUntil;
-        const write = await this.database.prepare(`
+        const committed = await this.database.prepare(`
           UPDATE carrera_rooms SET state = ?, host_seat = ?, guest_seat = ?, version = version + 1
           WHERE id = ? AND version = ? AND expires_at > ${D1_NOW} ${admissionGuard}
-            ${armUntil === undefined ? "" : `AND ${D1_NOW} < ?`}
+            ${write.before === undefined ? "" : `AND ${D1_NOW} < ?`}
         `).bind(updated, ...seats(state), row.id, row.version, ...admissionValues,
-          ...(armUntil === undefined ? [] : [armUntil])).run();
-        if (write.meta.changes !== 1) {
+          ...(write.before === undefined ? [] : [write.before])).run();
+        if (committed.meta.changes !== 1) {
           continue;
         }
         if (scope && state.direct?.phase === "closed") this.authority?.revokeDirect(scope);

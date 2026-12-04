@@ -362,3 +362,36 @@ test("the first finish closes an established attempt even after the signaling so
   assert.equal((await guest.call("room/finish", { body: { markMs: 3500 } })).status, 200);
   assert.equal((await (await guest.call("room/result")).json()).result.winnerRole, "host");
 });
+
+test("an HTTPS departure during signaling closes both relay sockets and preserves the survivor's finish", { timeout: 30000 }, async (t) => {
+  const { host, guest, start, upgrade } = await fixture(t);
+  const raceId = await start();
+  const sockets = await openPair(upgrade, [host, guest], raceId);
+  assert.equal((await guest.call("room/unavailable", { method: "POST" })).status, 200);
+  for (const socket of sockets) assert.equal((await socket.closed).code, 4003);
+  assert.deepEqual(await (await direct(host, "status", raceId)).json(), { state: "closed" });
+  assert.equal((await direct(host, "permission", raceId)).status, 409);
+  assert.equal((await host.call("room/finish", { body: { markMs: 3000 } })).status, 200);
+  const result = (await (await host.call("room/result")).json()).result;
+  assert.equal(result.winnerRole, "host");
+  assert.equal(result.members.find(({ role }) => role === "guest").outcome, "unfinished");
+});
+
+test("the room expiry bounds both signed permissions and freshness", { timeout: 30000 }, async (t) => {
+  const { host, guest, db, start, upgrade } = await fixture(t);
+  const raceId = await start();
+  const expiresAt = Date.now() + 5000;
+  await db.prepare("UPDATE carrera_rooms SET expires_at = ?, version = version + 1").bind(expiresAt).run();
+  await consentBoth([host, guest], raceId);
+  const sockets = [];
+  for (const seat of [host, guest]) {
+    const { endpoint, capability } = await getPermission(seat, raceId);
+    const claims = JSON.parse(Buffer.from(capability.split(".")[0], "base64url"));
+    assert.equal(claims.exp, expiresAt);
+    const handshake = await upgrade(endpoint, capability);
+    assert.equal(handshake.status, 101);
+    sockets.push(openSocket(handshake));
+  }
+  for (const socket of sockets) assert.equal((await socket.closed).code, 4001);
+  assert.equal((await direct(host, "status", raceId)).status, 401);
+});

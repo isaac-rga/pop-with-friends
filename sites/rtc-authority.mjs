@@ -1,4 +1,5 @@
 import { RoomError } from "../shared/rooms.mjs";
+import { directResponse } from "./direct-state.mjs";
 
 const DIRECT_AUDIENCE = "carrera-cloudflare-relay-v1";
 const DIRECT_CONTROL_TIMEOUT_MS = 1000;
@@ -14,6 +15,10 @@ function relayOrigin(allowlistedOrigin) {
 
 function encodeDirect(bytes) {
   return btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+}
+
+function attemptReference({ race, attempt }) {
+  return { raceId: race, attemptId: attempt };
 }
 
 async function readDirectEpoch(response) {
@@ -82,7 +87,7 @@ export class RtcAuthority {
 
   async cancelDirect(rooms, token, scope) {
     try {
-      await rooms.direct(token, "cancel-attempt", { raceId: scope.race, attempted: scope.attempt });
+      await rooms.direct(token, "cancel-attempt", attemptReference(scope));
     } catch {
       this.revokeDirect(scope);
     }
@@ -100,18 +105,18 @@ export class RtcAuthority {
         const response = await this.relayPost("arm", { ...scope, seats });
         const epoch = await readDirectEpoch(response);
         if (!epoch) throw new Error();
-        grant = await rooms.direct(token, "arm-result", { raceId: scope.race, attempted: scope.attempt, epoch });
+        grant = await rooms.direct(token, "arm-result", { ...attemptReference(scope), epoch });
       } catch {
         throw await this.cancelDirect(rooms, token, scope);
       }
     }
-    if (!grant.scope) return grant;
+    if (!grant.scope) return directResponse(grant, Date.now());
 
     const { scope, epoch, role, seat, revision } = grant;
     try {
       const capability = await this.signDirect("join", { ...scope, epoch, role, seat, revision });
-      const status = await rooms.direct(token, "permission-check", { raceId: scope.race, attempted: scope.attempt });
-      return { ...status, endpoint: "wss://" + this.origin.host + "/signal", capability };
+      const status = await rooms.direct(token, "permission-check", attemptReference(scope));
+      return { ...directResponse(status, Date.now()), endpoint: "wss://" + this.origin.host + "/signal", capability };
     } catch {
       throw await this.cancelDirect(rooms, token, scope);
     }

@@ -28,6 +28,10 @@ function lastContactAt(availableUntil) {
   return availableUntil - AVAILABILITY_MS;
 }
 
+export function raceConnectionExpiresAt(availableUntil) {
+  return lastContactAt(availableUntil) + RACE_AVAILABILITY_MS;
+}
+
 function recordMark(room, member, markMs) {
   if (!room.started) {
     throw new RoomError(409, "race_not_started", "La carrera todavía no arrancó.");
@@ -283,7 +287,7 @@ export class Rooms {
 
   expireConnections(room, now, raceEndsAt = Infinity) {
     for (const member of room.members) {
-      const expiresAt = room.started ? lastContactAt(member.availableUntil) + RACE_AVAILABILITY_MS : member.availableUntil;
+      const expiresAt = room.started ? raceConnectionExpiresAt(member.availableUntil) : member.availableUntil;
       if (member.connected && expiresAt <= now && expiresAt < raceEndsAt) {
         this.disconnect(room, member, expiresAt);
       }
