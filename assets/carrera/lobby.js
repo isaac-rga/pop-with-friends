@@ -556,8 +556,9 @@ async function restore() {
   try {
     showRoom(await client.resume(invitation));
   } catch (error) {
-    showError(error.message);
-    const terminal = trialRecovery || ["room_closed", "already_started", "invalid_invitation"].includes(error.code);
+    const terminal = ["room_closed", "already_started", "invalid_invitation"].includes(error.code) ||
+      (trialRecovery && ["seat_unavailable", "not_a_member"].includes(error.code));
+    showError(trialRecovery && !terminal ? error.message + " Recarga esta pestaña para volver a intentar." : error.message);
     element("submit").disabled = terminal;
     element("new-room").hidden = !terminal;
   }

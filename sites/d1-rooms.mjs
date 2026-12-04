@@ -23,8 +23,7 @@ const ROOM_LOOKUP = {
     AND json_extract(state, '$.trialGuestClaimed') IS NOT 1
   `,
   trialResume: `
-    id = (SELECT room_id FROM carrera_trial_admission WHERE slot = 1)
-    AND ${TRIAL_ROOM}
+    ${TRIAL_ROOM}
     AND EXISTS (
       SELECT 1 FROM json_each(state, '$.members')
       WHERE json_extract(value, '$.resumeToken') = ?

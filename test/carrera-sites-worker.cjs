@@ -128,6 +128,9 @@ test("the guest invitation claims its trial seat once and the reserved seat reco
   `).run();
   assert.equal((await roomRequest(a, base, "room", { token: activeGuest.memberToken })).status, 401);
   assert.equal((await redeem(b, "guest", invitations.guest)).status, 404);
+
+  await db.prepare("DELETE FROM carrera_trial_admission").run();
+  assert.equal((await resume(a, proofs.host)).status, 200);
 });
 
 test("migration preserves an existing room and trial admission fails closed without current authorization", async (t) => {

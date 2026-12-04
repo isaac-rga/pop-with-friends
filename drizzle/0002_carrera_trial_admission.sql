@@ -6,3 +6,6 @@ CREATE TABLE carrera_trial_admission (
   room_id TEXT,
   CHECK (host_invitation <> guest_invitation)
 );
+--> statement-breakpoint
+CREATE INDEX carrera_rooms_trial_expiration ON carrera_rooms (expires_at)
+WHERE json_extract(state, '$.trialRoom') = 1;
