@@ -143,13 +143,14 @@ function findGhostObservation(actual, at, pose, allowInterpolation) {
   return index === -1 ? undefined : { ...actual[index], interpolated: true };
 }
 
-async function waitForBriefGhostPose(observer, runner, action, face, move) {
-  await frame(runner).evaluate(({ action, face }) => {
+async function waitForBriefGhostPose(observer, runner, { action, face, croppedFrame }, move) {
+  await frame(runner).evaluate(({ action, face, croppedFrame }) => {
     const game = Phaser.GAMES[0];
-    const matches = new RegExp(action);
-    function hold(event) {
+    const matches = action && new RegExp(action);
+    function hold({ detail: { pose } }) {
       const { kid } = game.state.getCurrentState();
-      if (!matches.test(kid.action) || (face !== undefined && event.detail.pose?.face !== face)) {
+      if (!pose || (matches && !matches.test(kid.action)) || (face !== undefined && pose.face !== face) ||
+          (croppedFrame && (pose.frame !== croppedFrame || !pose.crop))) {
         return;
       }
       window.frameElement.removeEventListener("carrera:pose", hold);
@@ -157,7 +158,7 @@ async function waitForBriefGhostPose(observer, runner, action, face, move) {
     }
     // A brief frame can otherwise fall entirely between two HTTPS exchanges.
     window.frameElement.addEventListener("carrera:pose", hold);
-  }, { action: action.source, face });
+  }, { action: action?.source, face, croppedFrame });
   try {
     await move();
     await frame(runner).waitForFunction(() => Phaser.GAMES[0].paused);
@@ -194,13 +195,13 @@ async function checkGhost(host, guest, allowInterpolation = false) {
   });
   await settle(guest);
   for (const [key, face] of [["ArrowLeft", -1], ["ArrowRight", 1]]) {
-    await waitForBriefGhostPose(host, guest, /^turn$/, face, () =>
+    await waitForBriefGhostPose(host, guest, { action: /^turn$/, face }, () =>
       pressUntil(guest, [key], () => Phaser.GAMES[0].state.getCurrentState().kid.action === "turn"));
     await settle(guest, face);
   }
   await pressUntil(guest, ["ArrowUp"], () => /jump/.test(Phaser.GAMES[0].state.getCurrentState().kid.action));
   await settle(guest);
-  await waitForBriefGhostPose(host, guest, /land/, undefined, () =>
+  await waitForBriefGhostPose(host, guest, { action: /land/ }, () =>
     pressUntil(guest, ["ArrowRight"], () => {
       const game = Phaser.GAMES[0];
       return game.state.getCurrentState().kid.inFallDown || game.paused;
@@ -554,15 +555,11 @@ async function checkGhostJumps(host, guest, allowInterpolation = false) {
   await focusCanvas(guest);
   await recordPrinceAndGhost(guest);
   const jumpFrames = ["kid-78", "kid-79", "kid-81"];
-  for (let jump = 0; jump < 3; jump++) {
-    await pressUntil(guest, ["ArrowUp"], () => Phaser.GAMES[0].state.getCurrentState().kid.action === "jumpup");
+  for (const croppedFrame of jumpFrames) {
+    await waitForBriefGhostPose(host, guest, { croppedFrame }, () =>
+      pressUntil(guest, ["ArrowUp"], () => Phaser.GAMES[0].state.getCurrentState().kid.action === "jumpup"));
     await settle(guest);
     await waitForGhost(host, (await readScene(guest)).kid);
-    // The live exchange can skip a simulation tick. Collect all three poses across jumps.
-    if (await frame(host).evaluate((names) => names.every((name) =>
-      window.ghostTraces.ghost.some(({ pose }) => pose?.length === 5 && pose[3] === name)), jumpFrames)) {
-      break;
-    }
   }
   const [sourceTicks, ghostJump] = await Promise.all([
     frame(guest).evaluate(() => window.ghostTraces.prince),
