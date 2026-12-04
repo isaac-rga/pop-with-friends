@@ -230,7 +230,7 @@ export function registerRaceGame(game, frame) {
       if (ghost.visible) {
         ghost.updateTransform();
       }
-      reportGhostDraw?.(ghost.visible);
+      reportGhostDraw?.(ghost.visible && ghost.inCamera);
     }
   };
   level.updateWorld = function () {

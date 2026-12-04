@@ -34,8 +34,8 @@ function startedNow() {
   return { monotonic: performance.now(), wall: Date.now() };
 }
 
-function remaining(start, duration) {
-  return duration - Math.max(performance.now() - start.monotonic, Date.now() - start.wall);
+function remaining({ started, duration }) {
+  return duration - Math.max(performance.now() - started.monotonic, Date.now() - started.wall);
 }
 
 async function gatherDescription(peer, type, signal) {
@@ -84,18 +84,18 @@ export function createDirectGhost({ role, request, onState, onSample }) {
     active.socket?.close();
     active.peer?.close();
     active.channel?.close();
-    if (notify) request("consent", { raceId: active.raceId, enabled: false }, true).catch(() => {});
+    if (notify) request("consent", { raceId: active.raceId, enabled: false }, { keepalive: true }).catch(() => {});
     onState("fallback");
   }
 
   function verify(active, signaling = false) {
     if (session !== active) return false;
     if (document.visibilityState !== "visible" ||
-        (active.lease && remaining(...active.lease) <= 0) ||
+        (active.lease && remaining(active.lease) <= 0) ||
         (active.authorityConnected && active.channel?.readyState !== "open") ||
-        (!active.authorityConnected && remaining(...active.setupLimit) <= 0) ||
-        (signaling && (!active.signalLimit || remaining(...active.signalLimit) <= 0)) ||
-        (active.poseLimit && remaining(...active.poseLimit) <= 0)) {
+        (!active.authorityConnected && remaining(active.setupLimit) <= 0) ||
+        (signaling && (!active.signalLimit || remaining(active.signalLimit) <= 0)) ||
+        (active.poseLimit && remaining(active.poseLimit) <= 0)) {
       stop();
       return false;
     }
@@ -111,20 +111,20 @@ export function createDirectGhost({ role, request, onState, onSample }) {
     const limits = [active.lease, active.poseLimit, active.authorityConnected ? null : active.setupLimit].filter(Boolean);
     active.deadlineTimer = setTimeout(() => {
       if (verify(active)) scheduleExpiry(active);
-    }, Math.max(0, Math.ceil(Math.min(...limits.map((limit) => remaining(...limit))))));
+    }, Math.max(0, Math.ceil(Math.min(...limits.map(remaining)))));
   }
 
   function acceptLease(active, reply, started) {
     if (!["signaling", "connected"].includes(reply.state) ||
         (active.authorityConnected && reply.state !== "connected") ||
         !Number.isFinite(reply.validForMs) || reply.validForMs <= 0 || reply.validForMs > FRESH_MS) throw new Error();
-    active.lease = [started, reply.validForMs];
+    active.lease = { started, duration: reply.validForMs };
     check(active);
     if (reply.state === "connected") {
       if (!active.declared || active.channel?.readyState !== "open") throw new Error();
       if (!active.authorityConnected) {
         active.authorityConnected = true;
-        active.poseLimit = [startedNow(), GHOST_FRESH_MS];
+        active.poseLimit = { started: startedNow(), duration: GHOST_FRESH_MS };
         onState("open");
       }
     }
@@ -154,7 +154,7 @@ export function createDirectGhost({ role, request, onState, onSample }) {
       const validUntil = onSample(message.sample);
       if (Number.isFinite(validUntil)) {
         const now = startedNow();
-        active.poseLimit = [now, Math.min(GHOST_FRESH_MS, validUntil - now.monotonic)];
+        active.poseLimit = { started: now, duration: Math.min(GHOST_FRESH_MS, validUntil - now.monotonic) };
         scheduleExpiry(active);
       }
     }, options);
@@ -252,9 +252,9 @@ export function createDirectGhost({ role, request, onState, onSample }) {
   async function ask(active, action, fields = {}) {
     check(active);
     const started = startedNow();
-    const reply = await request(action, { raceId: active.raceId, ...fields });
+    const reply = await request(action, { raceId: active.raceId, ...fields }, { signal: active.abort.signal });
     check(active);
-    if (remaining(started, FRESH_MS) <= 0 || reply.state === "closed") throw new Error();
+    if (remaining({ started, duration: FRESH_MS }) <= 0 || reply.state === "closed") throw new Error();
     return { reply, started };
   }
 
@@ -262,7 +262,7 @@ export function createDirectGhost({ role, request, onState, onSample }) {
     const { reply, started } = await ask(active, "permission");
     validatePermission(reply, active.raceId, active.revision, role, active.identity.publicKey);
     if (!Number.isFinite(reply.signalForMs) || reply.signalForMs <= 0 || reply.signalForMs > SIGNAL_MS) throw new Error();
-    active.setupLimit = active.signalLimit = [started, reply.signalForMs];
+    active.setupLimit = active.signalLimit = { started, duration: reply.signalForMs };
     if (reply.state !== "signaling") throw new Error();
     acceptLease(active, reply, started);
     const { room, attempt } = reply.context;
@@ -322,7 +322,7 @@ export function createDirectGhost({ role, request, onState, onSample }) {
         terminal = true;
         return;
       }
-      const active = { raceId, revision, abort: new AbortController(), setupLimit: [startedNow(), SIGNAL_MS] };
+      const active = { raceId, revision, abort: new AbortController(), setupLimit: { started: startedNow(), duration: SIGNAL_MS } };
       session = active;
       if (!verify(active)) return;
       const options = { signal: active.abort.signal };
@@ -353,7 +353,7 @@ export function createDirectGhost({ role, request, onState, onSample }) {
     optOut() {
       terminal = true;
       stop(false);
-      request("opt-out", {}, true).catch(() => {});
+      request("opt-out", {}, { keepalive: true }).catch(() => {});
     },
     stop
   };

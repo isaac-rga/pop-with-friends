@@ -105,6 +105,7 @@ export function createGhostExchange(frame, request, indicator, onIntermittent, {
         pendingLocalCut = undefined;
       }
     }
+    return true;
   }
 
   async function exchange() {
@@ -123,8 +124,8 @@ export function createGhostExchange(frame, request, indicator, onIntermittent, {
       if (!useDirect) {
         const reply = await request(raceId, sample);
         const receivedAt = performance.now();
-        observeClock(reply.raceId, reply.elapsedMs, sentAt, receivedAt);
-        const candidate = !stopped && !useDirect && reply.raceId === raceId ? reply.sample : null;
+        const validClock = observeClock(reply.raceId, reply.elapsedMs, sentAt, receivedAt);
+        const candidate = validClock && !useDirect ? reply.sample : null;
         if (candidate) {
           const { ageMs, ...observation } = candidate;
           // Count the whole round trip as elapsed, including the time after Sala sampled age.

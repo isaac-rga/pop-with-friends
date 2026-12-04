@@ -34,6 +34,8 @@ test("only the two authenticated keys in the same signaling scope can open each 
   await assert.rejects(guest.signaling(scope, "host"));
   await assert.rejects(host.signaling(substituted, "host"));
   await assert.rejects((await guest.signaling(substituted, "guest")).open(offer));
+  const forged = await (await attacker.signaling(substituted, "host")).seal(sdp);
+  await assert.rejects((await guest.signaling(scope, "guest")).open(forged));
   for (const change of [
     { room: "z".repeat(22) }, { race: "z".repeat(22) }, { attempt: "z".repeat(22) },
     { exp: scope.exp + 1 }, { revision: 4 }, { site: "https://other.test" }, { epoch: crypto.randomUUID() }

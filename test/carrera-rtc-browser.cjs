@@ -10,6 +10,8 @@ const { openRuntime, provisionTrial, sitesChromiumArgs } = require("./support/si
 const { spawnAtLevelOneExit, climbLevelOneExit } = require("./support/prince-level-one.cjs");
 const relayConfig = require("../cloudflare-relay/wrangler.json");
 
+const transport = (page, label) => page.locator("#ghost-transport-mode").and(page.getByText(label, { exact: true }));
+
 async function loopbackPort() {
   const socket = createServer();
   try {
@@ -84,6 +86,7 @@ async function fixture(t, mode) {
   const pages = await Promise.all(contexts.map((context) => context.newPage()));
   for (const [index, page] of pages.entries()) {
     await page.exposeBinding("deliverLocalChannel", async (_source, kind, data) => {
+      if (mode === "revocation" && kind === "close") return;
       await pages[1 - index].evaluate(([event, payload]) => rtcFixture.deliver(event, payload), [kind, data]);
     });
     await page.addInitScript(({ native }) => {
@@ -92,6 +95,11 @@ async function fixture(t, mode) {
         fixture.channels.push(channel);
         const send = channel.send.bind(channel);
         channel.send = (data) => {
+          if (fixture.offCamera) {
+            const message = JSON.parse(data);
+            if (message.sample.pose) message.sample.pose.x = 640;
+            data = JSON.stringify(message);
+          }
           if (fixture.rejectPoses) {
             const message = JSON.parse(data);
             const choice = fixture.invalidFrames.length % 3;
@@ -252,11 +260,11 @@ async function fixture(t, mode) {
   async function assertDrawn() {
     try {
       for (const page of pages) {
-        await page.getByText("WebRTC directo", { exact: true }).waitFor({ timeout: 12000 });
+        await transport(page, "WebRTC directo").waitFor({ timeout: 12000 });
         await page.frameLocator("[data-carrera-level]").locator("canvas").waitFor();
         assert(await page.evaluate(() => {
           const { Phaser } = document.querySelector("[data-carrera-level]").contentWindow;
-          return Phaser.GAMES[0].world.children.some(({ name, visible }) => name === "Carrera Ghost" && visible);
+          return Phaser.GAMES[0].world.children.some(({ name, visible, inCamera }) => name === "Carrera Ghost" && visible && inCamera);
         }));
       }
     } catch (error) {
@@ -273,14 +281,15 @@ async function fixture(t, mode) {
     }
   }
   async function fallback() {
-    await Promise.all(pages.map((page) => page.getByText("HTTPS de respaldo", { exact: true }).waitFor({ timeout: 7000 })));
+    await Promise.all(pages.map((page) => transport(page, "HTTPS de respaldo").waitFor({ timeout: 7000 })));
   }
   return { runtime, browser, host, guest, pages, stats, race, assertDrawn, fallback };
 }
 
 async function finishBoth(pages) {
   for (const page of pages) {
-    assert.equal((await climbLevelOneExit(page, page.frameLocator("[data-carrera-level]"))).at(-1).number, 1);
+    const iframe = await page.locator("[data-carrera-level]").elementHandle();
+    assert.equal((await climbLevelOneExit(page, await iframe.contentFrame())).at(-1).number, 1);
   }
   const results = await Promise.all(pages.map(async (page) => {
     await page.getByRole("heading", { name: "Resultado de Carrera" }).waitFor({ timeout: 6000 });
@@ -295,9 +304,12 @@ test("the invitation automatically draws both Ghosts, and revocation preserves t
   await race();
   await assertDrawn();
   const clocks = await Promise.all(pages.map((page) => page.getByRole("timer").textContent()));
+  const revokedStatus = guest.waitForResponse(async (response) =>
+    response.url().endsWith("/room/direct/status") && response.ok() && (await response.json()).state === "closed");
   const httpsGhost = guest.waitForRequest((request) => request.url().endsWith("/room/ghost") && request.postDataJSON().sample);
   await host.getByRole("button", { name: "Usar solo HTTPS" }).click();
   await fallback();
+  await revokedStatus;
   await httpsGhost;
   for (const [index, page] of pages.entries()) {
     await page.waitForFunction((previous) => document.querySelector("#race-clock").textContent !== previous, clocks[index]);
@@ -340,19 +352,29 @@ test("invalid room, old attempt and invalid Habitación cannot refresh the direc
   const { host, guest, race, assertDrawn, fallback } = await fixture(t, "loss");
   await race();
   await assertDrawn();
+  await host.evaluate(() => { rtcFixture.offCamera = true; });
+  await transport(guest, "Canal WebRTC abierto, sin pose visible").waitFor();
+  assert(await transport(guest, "WebRTC directo").isHidden());
+  await host.evaluate(() => { rtcFixture.offCamera = false; });
+  await assertDrawn();
   await host.evaluate(() => { rtcFixture.rejectPoses = true; });
   await fallback();
   assert.deepEqual(await host.evaluate(() => [...new Set(rtcFixture.invalidFrames)]), [0, 1, 2]);
   assert(await guest.getByRole("timer").isVisible());
 });
 
-test("an opt-out before Listo survives recovery and prevents ICE on both seats", { timeout: 30000 }, async (t) => {
+test("a lost opt-out before Listo survives recovery and prevents ICE on both seats", { timeout: 30000 }, async (t) => {
   const { host, pages, stats, race, fallback } = await fixture(t, "opt-out");
   await race({ beforeReady: async () => {
-    const opted = host.waitForResponse((response) => response.url().endsWith("/room/direct/opt-out"));
+    const optOutRoute = "**/api/carrera/room/direct/opt-out";
+    await host.route(optOutRoute, (route) => route.abort(), { times: 1 });
+    const lost = host.waitForEvent("requestfailed", (request) => request.url().endsWith("/room/direct/opt-out"));
     await host.getByRole("button", { name: "Usar solo HTTPS" }).click();
-    assert.equal((await opted).status(), 200);
+    await lost;
+    assert(await host.locator("#ghost-transport-status").evaluate((status) => status === document.activeElement));
+    const retried = host.waitForResponse((response) => response.url().endsWith("/room/direct/opt-out"));
     await host.reload();
+    assert.equal((await retried).status(), 200);
     await host.waitForFunction(() => !document.getElementById("ready").disabled);
   } });
   await fallback();

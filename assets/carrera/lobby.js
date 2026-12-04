@@ -38,6 +38,7 @@ let frame;
 let ghost;
 let direct;
 let directPhase = "fallback";
+let announcedDirect = false;
 let role;
 let prepared = false;
 let levelLoadIssue = false;
@@ -182,6 +183,18 @@ function paintGhostTransport(drawn = false) {
     directPhase === "connecting" ? "Conectando por WebRTC" : "HTTPS de respaldo";
   const mode = element("ghost-transport-mode");
   if (mode.textContent !== label) mode.textContent = label;
+  if (directPhase === "open" && drawn && !announcedDirect) {
+    announcedDirect = true;
+    element("ghost-transport-announcement").textContent = label;
+  } else if (directPhase === "fallback") {
+    element("ghost-transport-announcement").textContent = label;
+  }
+}
+
+function disableDirectControl() {
+  const control = element("ghost-https");
+  if (document.activeElement === control) element("ghost-transport-status").focus();
+  control.disabled = true;
 }
 
 function updateDirectGhost(room, sentAt) {
@@ -490,7 +503,10 @@ function showRoom(result) {
     trialAdmission = null;
     element("room-title").textContent = "Sala de prueba";
     element("trial-transport").hidden = false;
-    if (result.room.directAvailable === true) {
+    const httpsOnly = window.history.state?.carreraTrialHttpsOnly === true;
+    if (result.room.directAvailable === true && httpsOnly) {
+      client.direct("opt-out", {}, { keepalive: true }).catch(() => {});
+    } else if (result.room.directAvailable === true) {
       element("ghost-https").hidden = false;
       direct = createDirectGhost({
         role, request: client.direct,
@@ -498,12 +514,12 @@ function showRoom(result) {
           directPhase = phase;
           ghost.useDirect(phase === "open");
           paintGhostTransport();
-          if (phase === "fallback") element("ghost-https").disabled = true;
+          if (phase === "fallback") disableDirectControl();
         },
         onSample: (sample) => ghost.receiveDirect(sample)
       });
     }
-    window.history.replaceState({ carreraTrialRole: result.role }, "");
+    window.history.replaceState({ carreraTrialRole: result.role, ...(httpsOnly ? { carreraTrialHttpsOnly: true } : {}) }, "");
   } else if (role === "host") {
     const link = new URL("carrera.html", window.location.href);
     link.hash = new URLSearchParams({ invitation }).toString();
@@ -585,7 +601,8 @@ element("entry-form").addEventListener("submit", async (event) => {
 
 element("ghost-https").addEventListener("click", () => {
   direct.optOut();
-  element("ghost-https").disabled = true;
+  disableDirectControl();
+  window.history.replaceState({ ...window.history.state, carreraTrialHttpsOnly: true }, "");
 });
 
 element("copy").addEventListener("click", async () => {

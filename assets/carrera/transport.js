@@ -39,12 +39,16 @@ export function createRoomClient({ trialRole } = {}) {
     }
   }
 
-  async function request(route, { body, method = "GET", keepalive = false, token = memberToken, timeoutMs = 1200 } = {}) {
+  async function request(route, {
+    body, method = "GET", keepalive = false, token = memberToken, timeoutMs = 1200, signal
+  } = {}) {
     requireTrialHttps();
+    const timeout = keepalive ? undefined : AbortSignal.timeout(timeoutMs);
+    const requestSignal = signal && timeout ? (AbortSignal.any?.([signal, timeout]) ?? timeout) : (signal ?? timeout);
     const response = await fetch(new URL(route, base), {
       method,
       keepalive,
-      signal: keepalive ? undefined : AbortSignal.timeout(timeoutMs),
+      signal: requestSignal,
       cache: "no-store",
       credentials: "omit",
       redirect: "error",
@@ -141,8 +145,8 @@ export function createRoomClient({ trialRole } = {}) {
     snapshot() {
       return request("room");
     },
-    direct(action, body, keepalive = false) {
-      return request("room/direct/" + action, { method: "POST", body, keepalive, timeoutMs: action === "permission" ? 1800 : 1200 });
+    direct(action, body, options) {
+      return request("room/direct/" + action, { method: "POST", body, timeoutMs: action === "permission" ? 1800 : 1200, ...options });
     },
     exchangeGhost(raceId, sample) {
       return request("room/ghost", { method: "POST", body: { raceId, sample } });

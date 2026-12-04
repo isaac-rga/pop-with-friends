@@ -32,7 +32,10 @@ function directAttemptUntil(room, expiresAt) {
 
 function closeDirect(room) {
   room.direct = { phase: "closed" };
-  for (const member of room.members) delete member.directRegistration;
+  for (const member of room.members) {
+    delete member.directRegistration;
+    delete member.directConsent; // Retire any state left by 03B.
+  }
 }
 
 // Check the old leases before a request can renew them. Rotation, expiry, and
