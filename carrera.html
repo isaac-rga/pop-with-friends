@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Carrera · Sala privada</title>
+    <link rel="icon" href="assets/web/favicon.png" />
+    <link rel="stylesheet" href="assets/carrera/carrera.css" />
+    <script type="module" src="assets/carrera/lobby.js"></script>
+  </head>
+  <body>
+    <a class="skip" href="#content">Saltar al contenido</a>
+    <header>
+      <a class="brand" href="./">PRINCE OF PERSIA / ONLINE</a>
+      <nav aria-label="Navegación principal"><a href="./">Plan</a><a href="jugar.html">Jugar individual</a></nav>
+    </header>
+    <main id="content" tabindex="-1">
+      <p class="eyebrow">Carrera · Prototipo de sala</p>
+      <h1>Una invitación.<br />Dos jugadores.</h1>
+      <p class="lead">Encuéntrate con tu rival en una sala privada. Comparte el enlace solo con la persona que quieres invitar.</p>
+      <p class="notice">Cuando ambos hayan cargado el nivel 1 y pulsen Listo, la partida arrancará tras una cuenta común de tres segundos.</p>
+      <p id="error" role="alert" hidden></p>
+      <p id="new-room" hidden><a href="carrera.html">Crear una sala nueva</a></p>
+      <section id="entry" class="panel" aria-labelledby="entry-title">
+        <span class="step" aria-hidden="true">01 / ENCUENTRO</span>
+        <h2 id="entry-title">Crea una sala</h2>
+        <p id="entry-description">Tú serás el anfitrión. Habrá un asiento para tu invitado.</p>
+        <form id="entry-form">
+          <label for="name">Tu nombre</label>
+          <input id="name" name="name" type="text" maxlength="40" autocomplete="off" required aria-describedby="name-note" />
+          <p id="name-note" class="small">Usa un apodo de 1 a 40 caracteres.</p>
+          <button id="submit" type="submit">Crear sala</button>
+        </form>
+      </section>
+      <section id="room" class="panel" aria-labelledby="room-title" hidden>
+        <span class="step" aria-hidden="true">02 / SALA PRIVADA</span>
+        <h2 id="room-title" tabindex="-1">Tu sala</h2>
+        <p id="occupancy" role="status"></p>
+        <ul id="members" aria-label="Jugadores"></ul>
+        <div id="invitation-panel" hidden>
+          <label for="invitation">Enlace de invitación</label>
+          <div class="invite-row"><input id="invitation" type="text" readonly /><button id="copy" type="button">Copiar enlace</button></div>
+          <p id="copy-status" class="small" role="status">Compártelo en privado con tu invitado.</p>
+        </div>
+        <button id="ready" type="button" disabled>Listo</button>
+        <p id="preparation" class="small" role="status">Cargando el nivel 1…</p>
+        <button id="retry-level" type="button" hidden>Reintentar carga</button>
+        <p id="connection" class="small" role="status"></p>
+        <p class="notice">Si recargas o pierdes conexión antes de arrancar, puedes recuperar tu asiento durante 60 segundos en este navegador.</p>
+      </section>
+      <section id="race-game" aria-label="Carrera en curso">
+        <p id="race-status" role="status" hidden>Iniciando el nivel 1…</p>
+        <p id="race-time" hidden>Cronómetro <span id="race-clock" role="timer" aria-label="Cronómetro"></span></p>
+        <p id="race-mark" hidden>Marca <strong id="race-mark-time"></strong></p>
+        <p id="rival-status" role="status" hidden>Rival desconectado</p>
+        <p id="rival-room" role="status" hidden></p>
+        <p id="rival-outcome" role="status" hidden>El rival no terminó.</p>
+        <p id="race-connection" role="status" hidden>Señal intermitente</p>
+        <p id="race-timeout" role="status" hidden></p>
+        <section id="race-result" class="panel" aria-labelledby="race-result-title" hidden>
+          <h2 id="race-result-title">Resultado de Carrera</h2>
+          <p id="race-outcome" role="status"></p>
+          <ul id="race-results" aria-label="Marcas y desenlaces"></ul>
+        </section>
+        <p id="next-room" hidden><a href="carrera.html">Crear una sala nueva</a></p>
+      </section>
+      <noscript><p>Activa JavaScript para crear o abrir una sala. Puedes seguir usando los enlaces de navegación.</p></noscript>
+      <footer>Primero encontrarnos. Después, correr juntos. <a href="./#roadmap">Ver el plan de desarrollo →</a></footer>
+    </main>
+  </body>
+</html>

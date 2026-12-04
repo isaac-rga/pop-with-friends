@@ -47,6 +47,19 @@ canvas {
     image-rendering: pixelated;
 }
 
+.carrera-game,
+.carrera-game body,
+.carrera-game .game,
+.carrera-game .game_container {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+}
+
+.carrera-game canvas {
+    display: block;
+}
+
 .flipped {
     transform: scaleY(-1);
 }

@@ -1,0 +1,145 @@
+import { RoomError } from "../shared/rooms.mjs";
+import { D1Rooms } from "./d1-rooms.mjs";
+// The build supplies this generated module and inlines its bytes into the Worker.
+import { assets, roomsBinding } from "./build-inputs.mjs";
+
+const responseHeaders = {
+  "Cache-Control": "private, no-store",
+  "X-Content-Type-Options": "nosniff",
+  "Referrer-Policy": "no-referrer"
+};
+
+function json(body, status = 200, headers) {
+  return Response.json(body, { status, headers: { ...responseHeaders, ...headers } });
+}
+
+async function readBody(request, fields) {
+  if (request.headers.get("content-type")?.split(";")[0].trim() !== "application/json") {
+    throw new RoomError(415, "unsupported_type", "Envía datos en formato JSON.");
+  }
+  const reader = request.body?.getReader();
+  const decoder = new TextDecoder();
+  let size = 0;
+  let jsonText = "";
+  if (reader) {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) {
+        break;
+      }
+      size += value.byteLength;
+      if (size > 2048) {
+        await reader.cancel();
+        throw new RoomError(413, "too_large", "Solicitud demasiado grande.");
+      }
+      jsonText += decoder.decode(value, { stream: true });
+    }
+    jsonText += decoder.decode();
+  }
+  let body;
+  try {
+    body = JSON.parse(jsonText);
+  } catch {
+    throw new RoomError(400, "invalid_request", "Solicitud no válida.");
+  }
+  if (!body || Object.keys(body).length !== fields.length || !fields.every((field) => Object.hasOwn(body, field))) {
+    throw new RoomError(400, "invalid_request", "Solicitud no válida.");
+  }
+  if (fields.includes("invitation") && (typeof body.invitation !== "string" || !/^[A-Za-z0-9_-]{32}$/.test(body.invitation))) {
+    throw new RoomError(404, "invalid_invitation", "Enlace de invitación no válido.");
+  }
+  return body;
+}
+
+async function api(request, url, env) {
+  const origin = request.headers.get("origin");
+  const site = request.headers.get("sec-fetch-site");
+  if (((request.method === "POST" || origin !== null) && origin !== url.origin) || site === "cross-site") {
+    throw new RoomError(403, "same_origin_only", "Abre la sala desde el sitio.");
+  }
+  const db = env[roomsBinding];
+  if (!db) {
+    throw new RoomError(503, "unavailable", "La sala no está disponible en este momento.");
+  }
+  const rooms = new D1Rooms(db);
+  const method = request.method;
+  const route = url.pathname.slice("/api/carrera/".length);
+  const token = request.headers.get("authorization")?.match(/^Bearer ([A-Za-z0-9_-]{43})$/)?.[1];
+
+  if (method === "POST" && route === "rooms") {
+    const { name } = await readBody(request, ["name"]);
+    return json(await rooms.create(name), 201);
+  }
+  if (method === "POST" && route === "join") {
+    const { name, invitation } = await readBody(request, ["name", "invitation"]);
+    return json(await rooms.join(invitation, name), 201);
+  }
+  const action = method === "GET" && route === "room/result" ? "result" :
+    /^room\/(loaded|ready|unavailable|finish|ghost)$/.exec(route)?.[1];
+  if ((method === "POST" && (route === "resume" || action)) ||
+      (method === "GET" && (route === "room" || action === "result"))) {
+    if (!token) {
+      throw new RoomError(401, "not_a_member", "No tienes un asiento en esta sala.");
+    }
+    if (route === "resume") {
+      const { invitation } = await readBody(request, ["invitation"]);
+      return json(await rooms.resume(invitation, token));
+    }
+    if (action === "ghost") {
+      const details = await readBody(request, ["raceId", "sample"]);
+      return json(await rooms.snapshot(token, action, details));
+    }
+    if (action === "finish" || (action === "unavailable" && request.headers.has("content-type"))) {
+      const { markMs } = await readBody(request, ["markMs"]);
+      return json(await rooms.snapshot(token, action, { markMs }));
+    }
+    const revision = Number(url.searchParams.get("revision") ?? NaN);
+    return json(await rooms.snapshot(token, action, { revision }));
+  }
+  return json({ code: "not_found", message: "Ruta no disponible." }, 404);
+}
+
+function serveAsset(request, url) {
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    return new Response(null, { status: 405, headers: { ...responseHeaders, Allow: "GET, HEAD" } });
+  }
+  if (url.pathname === "/planning") {
+    return new Response(null, { status: 308, headers: { ...responseHeaders, Location: "/planning/" + url.search } });
+  }
+  const route = url.pathname === "/" ? "/index.html" : url.pathname === "/planning/" ? "/planning/index.html" : url.pathname;
+  if (!Object.hasOwn(assets, route)) {
+    return new Response(null, { status: 404, headers: responseHeaders });
+  }
+  const [type, data, compressed] = assets[route];
+  let body = null;
+  if (request.method !== "HEAD") {
+    body = Uint8Array.fromBase64(data);
+    if (compressed) {
+      body = new Response(body).body.pipeThrough(new DecompressionStream("gzip"));
+    }
+  }
+  return new Response(body, { headers: { ...responseHeaders, "Content-Type": type } });
+}
+
+export default {
+  async fetch(request, env) {
+    try {
+      const url = new URL(request.url);
+      if (url.pathname.startsWith("/api/carrera/")) {
+        return await api(request, url, env);
+      }
+      return serveAsset(request, url);
+    } catch (error) {
+      if (error instanceof RoomError) {
+        const headers = error.retryAfter ? { "Retry-After": String(error.retryAfter) } : undefined;
+        return json({ code: error.code, message: error.message }, error.status, headers);
+      }
+      // Never log request paths, tokens, data, or database error details.
+      return json({ code: "unavailable", message: "La sala no está disponible en este momento." }, 503);
+    }
+  },
+
+  async scheduled(_event, env) {
+    await new D1Rooms(env[roomsBinding]).expiredRooms().run();
+  }
+};

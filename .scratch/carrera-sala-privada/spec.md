@@ -1,0 +1,159 @@
+# Carrera: Sala privada y arranque del nivel 1
+
+**Status: verificado en local; aceptación en Sites pendiente**
+
+Isaac aprobó las decisiones funcionales recogidas aquí y su implementación local. El [tracker](README.md) registra el avance de cada entrega. La [aceptación en Sites](../../docs/agents/carrera-sites-acceptance.md) conserva los requisitos y pasos de verificación del sitio.
+
+Base examinada: `chore/matt-pocock-skills`, commit `597e2a95aded8f184ad17e23709585eb9dbf8534`. Se usa el vocabulario del [glosario](../../GLOSSARY.md) y las convenciones del [tracker local](../../docs/agents/issue-tracker.md).
+
+## Problem Statement
+
+Dos visitantes del sitio público quieren encontrarse por invitación y empezar juntas el nivel 1 de PrinceJS. Actualmente cada una abre y arranca el juego individual de forma independiente: no hay Sala, presencia compartida, estado Listo ni un arranque común.
+
+El primer corte debe comprobar ese encuentro y ese arranque antes de añadir el Ghost o las reglas de una carrera completa. El acceso al juego individual debe conservarse.
+
+## Solution
+
+Desde la portada se podrá entrar al flujo Carrera y crear una Sala privada para exactamente dos participantes: anfitrión e invitado. Se compartirá un enlace de invitación de forma privada; cada participante tendrá un nombre visible. El juego no añadirá otra cuenta o registro, y la Sala no admitirá un tercer jugador.
+
+Cada participante cargará el nivel 1 y podrá pulsar **Listo** solo cuando su carga haya terminado. Al estar los dos listos, comenzará automáticamente una cuenta regresiva común de **3 segundos**, sin otra acción del anfitrión. Al terminar, ambos empezarán el nivel 1 con las mismas condiciones, en mundos independientes. Carrera omitirá **Press to Start** y no exigirá una pulsación intermedia para llegar al arranque acordado. El flujo individual conservará su comportamiento.
+
+Antes del arranque, una recarga o desconexión cancelará la cuenta regresiva, si la había, y quitará Listo a ambos. El asiento de quien salió se conservará durante **60 segundos**, recuperable en ese navegador. Si el invitado no regresa dentro de la ventana, se liberará su asiento; si quien no regresa es el anfitrión, se cerrará la Sala. Volver a estar conectado no vuelve a marcar Listo automáticamente.
+
+Después del arranque, el participante que siga conectado podrá continuar y verá **«Rival desconectado»** si pierde a su rival. No habrá recuperación de una partida en marcha. Cada Sala permitirá un solo arranque: ese enlace no servirá para correr otra vez y una nueva carrera requerirá una Sala nueva.
+
+La prueba en ChatGPT Sites se hará con dos visitantes sin sesión iniciada en perfiles separados. La diferencia observable entre sus arranques deberá ser **≤500 ms**. La prueba alojada sigue pendiente.
+
+## User Stories
+
+1. Como visitante, quiero entrar al flujo Carrera desde la portada para encontrar el modo sin perder el acceso al juego individual.
+2. Como jugador individual, quiero conservar la entrada y el arranque actuales para seguir jugando por mi cuenta.
+3. Como anfitrión, quiero crear una Sala privada para invitar a una persona concreta.
+4. Como anfitrión, quiero obtener un enlace que pueda compartir en privado para que mi invitado llegue a mi Sala.
+5. Como invitado, quiero entrar por ese enlace para encontrarme con el anfitrión.
+6. Como participante, quiero tener un nombre visible para distinguir a las dos personas de la Sala.
+7. Como participante, quiero usar el flujo sin registrar otra cuenta dentro del juego para no añadir un alta al encuentro.
+8. Como participante, quiero que la Sala mantenga un máximo de dos jugadores para que un tercero no ocupe una plaza adicional.
+9. Como visitante, quiero usar Carrera sin iniciar sesión en ChatGPT y compartir la invitación solo con mi acompañante.
+10. Como participante, quiero que Listo esté deshabilitado mientras carga el nivel 1 para no anunciar preparación antes de poder jugar.
+11. Como participante, quiero pulsar Listo después de cargar para expresar que estoy preparado para el arranque.
+12. Como participante, quiero que la cuenta común espere a los dos listos para no empezar solo.
+13. Como anfitrión, quiero que los dos listos activen automáticamente la cuenta de 3 segundos para no tener que pulsar otro botón de inicio.
+14. Como participante, quiero que Carrera llegue al juego sin otro Press to Start para que la cuenta común determine el arranque.
+15. Como participante, quiero empezar el nivel 1 en las mismas condiciones que mi rival para compartir un punto de partida equivalente.
+16. Como participante, quiero controlar mi propio mundo para que las acciones del rival no activen mis puertas, trampas o enemigos.
+17. Como participante, quiero que la prueba confirme una diferencia de arranque de como máximo 500 ms para comprobar que empezamos juntos.
+18. Como participante que recarga antes del arranque, quiero conservar mi asiento durante 60 segundos en ese navegador para poder volver a la Sala.
+19. Como participante que pierde conexión antes del arranque, quiero disponer de la misma ventana de recuperación para no perder inmediatamente mi plaza.
+20. Como participante que sigue en la Sala, quiero que una pérdida previa al arranque cancele la cuenta y quite Listo a ambos para no iniciar con un rival ausente.
+21. Como participante que vuelve dentro de la ventana, quiero volver a cargar y confirmar Listo para que una preparación anterior no provoque un arranque inesperado.
+22. Como anfitrión, quiero que el asiento del invitado se libere tras 60 segundos sin regreso para que la Sala no conserve indefinidamente esa reserva.
+23. Como invitado, quiero que la Sala se cierre si el anfitrión no vuelve en 60 segundos para no esperar en una Sala sin anfitrión.
+24. Como participante ya jugando, quiero poder continuar si el rival se desconecta para que su desconexión no termine mi sesión local.
+25. Como participante ya jugando, quiero ver Rival desconectado para conocer la ausencia del otro sin un resultado competitivo inventado.
+26. Como participante que recarga o se desconecta después del arranque, quiero que el flujo deje claro que no recupera esa partida en marcha para no confundir un regreso con una reanudación.
+27. Como participante, quiero que la Sala permita un único arranque para que volver a abrir su enlace no inicie otra carrera.
+28. Como participante que quiere correr de nuevo, quiero crear una Sala nueva para comenzar un encuentro nuevo.
+
+## Implementation Decisions
+
+Estas son decisiones funcionales acordadas y restricciones de integración, no una selección de infraestructura o protocolo.
+
+### Acceso y pertenencia
+
+- Una Sala es el encuentro privado de anfitrión e invitado; no es una habitación del palacio.
+- Hay dos plazas como máximo y un nombre visible por participante. No se incorpora un tercer jugador ni una cuenta adicional dentro del juego.
+- La entrada a Carrera parte de la portada y mantiene disponible el juego individual. La ruta concreta y el diseño de controles quedan por determinar.
+- La invitación se comparte de forma privada. No se crea un directorio público de Salas.
+- La portada y Carrera se sirven en el Site público sin login de ChatGPT. La prueba usa dos perfiles sin sesión iniciada.
+- Cada asiento se autoriza con su propia credencial. Los nombres y el estado de la Sala solo se devuelven a participantes. La invitación permite solicitar el segundo asiento cuando está libre.
+
+### Preparación y arranque
+
+- Listo solo se habilita cuando el nivel 1 esté cargado para ese participante. Una descarga incompleta o fallida no puede considerarse preparación terminada.
+- Solo los dos participantes conectados y listos activan la cuenta regresiva común de 3 segundos. No hay una confirmación posterior del anfitrión.
+- Durante la carga y la cuenta no debe empezar anticipadamente el nivel jugable de un participante.
+- La llegada a Carrera no depende de pasar manualmente por Press to Start ni por otra pantalla que exija una nueva pulsación tras Listo. Este comportamiento no altera el flujo individual.
+- Ambos arrancan el nivel 1 con condiciones de juego equivalentes y mundos independientes. No se implementa sincronización de puertas, trampas, enemigos ni acciones.
+- La prueba de aceptación deberá observar una diferencia de arranque ≤500 ms entre los dos navegadores. Se debe definir una medición reproducible antes de declarar cumplido el umbral; no basta con enviar dos órdenes de inicio.
+- Una Sala admite como máximo un arranque efectivo. Reconexiones, mensajes repetidos o volver a abrir la invitación no pueden generar otro.
+
+### Interrupciones y ciclo de vida
+
+| Situación | Comportamiento acordado |
+| --- | --- |
+| Recarga o desconexión de cualquiera antes del arranque | Cancelar cualquier cuenta en curso y quitar Listo a ambos; reservar el asiento de quien salió durante 60 segundos para ese navegador. |
+| Regreso dentro de esos 60 segundos, antes del arranque | Recuperar el asiento en ese navegador; completar la carga y volver a marcar Listo. El otro participante también debe volver a marcarlo. |
+| El invitado no regresa dentro de 60 segundos, antes del arranque | Liberar su asiento. La reserva anterior ya no garantiza recuperarlo. |
+| El anfitrión no regresa dentro de 60 segundos, antes del arranque | Cerrar la Sala; no transferir automáticamente la condición de anfitrión. |
+| Desconexión o recarga después del arranque | No recuperar la partida en marcha. El otro puede continuar y ve Rival desconectado. La reserva de 60 segundos es solo previa al arranque. |
+| Intento de correr otra vez con la Sala ya arrancada | No generar otro arranque; para otra carrera se crea una Sala nueva. |
+
+La coordinación deberá distinguir una cuenta cancelada de una vigente y una Sala que ya arrancó de una que todavía espera. Quedan abiertos el mecanismo de estado compartido, la detección de desconexión y la forma de resolver eventos simultáneos; las decisiones técnicas deberán respetar los comportamientos anteriores.
+
+## Testing Decisions
+
+**Estado:** las pruebas HTTP y Chromium en loopback verifican el corte local. Los criterios que requieren el Site alojado corresponden al ticket 06.
+
+### Superficies de verificación
+
+La superficie principal de aceptación es la interfaz pública del sitio, desde la portada hasta el nivel jugable en dos navegadores. La prueba local observa la Sala, los estados de carga, Listo, la cuenta y el arranque.
+
+Para el límite de 500 ms se necesitará evidencia adicional de los dos arranques observables. Debe fijarse qué evento significa «el nivel ya empezó y admite jugar», cómo se comparan los instantes y con qué incertidumbre, distinguiéndolos de la carga de recursos, del final visual de la cuenta o de la emisión de un mensaje de inicio. La instrumentación es evidencia de la prueba, no un cronómetro competitivo para el jugador.
+
+La prueba local controla el reloj del servidor para comprobar el límite de 60 segundos por HTTP. Chromium reproduce las recargas y cortes de conexión y observa sus efectos en la Sala. La aceptación alojada repite las comprobaciones en la ruta real.
+
+### Criterios de aceptación
+
+- [ ] La portada permite entrar a Carrera y el juego individual conserva su entrada y comportamiento de inicio.
+- [ ] Dos visitantes sin sesión de ChatGPT ni cuenta del juego pueden compartir una Sala por invitación. Los nombres solo son visibles dentro de la Sala.
+- [ ] Un tercer participante no consigue otra plaza en una Sala con sus dos asientos ocupados o reservados.
+- [ ] Mientras el nivel 1 no esté cargado para un participante, su Listo no está habilitado. Una carga fallida no inicia la cuenta.
+- [ ] Un solo Listo no inicia la cuenta. Con ambos listos comienza automáticamente una cuenta común de 3 segundos sin nueva acción del anfitrión.
+- [ ] Carrera no exige otro Press to Start o pulsación intermedia y no deja jugar antes del arranque común.
+- [ ] Ambos empiezan el nivel 1 con condiciones equivalentes y mundos independientes; el informe de la prueba registra una diferencia observable ≤500 ms con el método y su incertidumbre documentados.
+- [ ] La prueba anterior se realiza en dos perfiles de navegador independientes, sin sesión de ChatGPT, sobre el mismo SHA y la ruta real. Registra navegador, versión y entorno.
+- [ ] Una recarga y una desconexión antes del arranque, probadas para anfitrión e invitado, quitan Listo a ambos y cancelan la cuenta si estaba en curso. Una cuenta cancelada no termina arrancando después.
+- [ ] Un regreso dentro de 60 segundos en ese navegador conserva el asiento y obliga a volver a cargar si corresponde y a marcar Listo a ambos.
+- [ ] La ausencia del invitado durante toda la ventana libera su plaza; la ausencia del anfitrión durante toda la ventana cierra la Sala. Se documenta el evento de referencia para medir la ventana y se prueban sus límites.
+- [ ] Una desconexión después del arranque deja continuar al otro participante y muestra Rival desconectado; ni la recarga ni la reconexión recuperan la partida en marcha.
+- [ ] Ninguna secuencia de regreso, repetición de Listo o reapertura de la invitación causa un segundo arranque en la misma Sala.
+- [ ] Las rutas, recursos e identidad de Sala sobreviven a la transición al juego sin depender de parámetros que el motor descarte.
+
+### Evidencia y límites
+
+La [guía local](../../docs/agents/carrera-prototype.md) documenta cómo repetir las pruebas de Sala y la medición del primer paso jugable. Los límites de la reserva se prueban por HTTP con reloj controlado y el regreso dentro de la reserva se prueba en Chromium.
+
+La prueba futura deberá registrar el SHA de código, la versión del Site público y sus comprobaciones según la guía de integración. El umbral de ≤500 ms se verifica de nuevo en los dos navegadores de la prueba alojada.
+
+## Out of Scope
+
+- Ghost y representación de la posición o animación del rival.
+- Resultados, ganador, empates, marcador y cronómetro competitivo por nivel.
+- Videollamada, cámara, micrófono y permisos de esos dispositivos.
+- Cooperativo y estado compartido del mundo jugable.
+- Coordinación de campaña, avance conjunto o reglas competitivas para muerte, reinicio y final del nivel.
+- Recuperación de una partida después de arrancar, revancha en la misma Sala o recuperación de asiento en otro navegador/dispositivo.
+- Tercer jugador, cuentas adicionales dentro del juego, matchmaking y listado público de Salas.
+- Cambios del gameplay individual, del roadmap, de la audiencia pública o los permisos de ChatGPT Sites, o del hosting existente.
+- Elección o contratación de servicios y despliegue al Site durante la verificación local.
+
+El motor tiene un reloj de campaña existente. Este corte no lo convierte en un cronómetro competitivo ni introduce reglas nuevas de tiempo, muerte o victoria.
+
+## Further Notes
+
+### Implicaciones comprobadas en el repositorio
+
+Estas referencias describen el punto de partida, en el commit base indicado arriba.
+
+- **Sitio estático y ausencia de estado de Sala:** el [manifiesto del proyecto](../../package.json) sirve el sitio mediante `http-server`; no existe implementación propia de Sala, presencia o red entre jugadores. La persistencia del [plan](../../index.html#validation) solo guarda marcas manuales locales. Se necesitará coordinar estado entre dos clientes, pero no se ha elegido cómo.
+- **Arranque local del motor:** la [entrada del juego](../../jugar.html) registra Boot, Preloader, Title y Game. El [preloader](../../src/Preloader.js) muestra Press to Start y espera una entrada local; [Title](../../src/Title.js) también puede intervenir antes de Game. La adaptación para Carrera deberá alcanzar el arranque automático manteniendo el juego individual.
+- **Mapa cargado más tarde:** [Game](../../src/Game.js) carga el mapa del nivel en su propia fase de carga y después construye el mundo. Por tanto, completar solamente la carga general del preloader no demuestra que el nivel 1 esté preparado. Habrá que separar estar preparado de empezar a simular y aceptar controles.
+- **Condiciones y reloj locales:** [Boot](../../src/Boot.js) inicia nivel 1, salud máxima 3, 60 minutos y fuerza 100; la URL puede modificar condiciones y cada instancia de Game inicia su reloj con una fecha local. Esos son valores actuales del motor, no nuevas reglas competitivas acordadas. El flujo Carrera deberá garantizar la equivalencia acordada sin confundir el reloj local con coordinación de arranque.
+- **Reescritura de query:** [Utils](../../src/Utils.js) lee parámetros de juego y reescribe la query con ese conjunto de claves. No conserva automáticamente futuros parámetros de Sala o invitación. La transición no puede perder su identidad por esa reescritura; todavía no se ha decidido dónde ni cómo representarla.
+- **Sala y habitación:** el [glosario](../../GLOSSARY.md) distingue la Sala privada de la habitación del palacio. Los identificadores `room` del [constructor de nivel](../../src/LevelBuilder.js) corresponden al mapa; no son pertenencia multijugador. El shadow existente en Game es un personaje del nivel, no un Ghost de red.
+- **Roadmap conservado:** el [milestone 01](../../index.html#roadmap) sigue incluyendo el Ghost y una carrera de prueba completa como trabajo por construir. Este documento delimita un primer corte de Sala y arranque; no da por terminado ese milestone ni cambia el orden Carrera antes de Cooperativo.
+
+### Pendiente en el entorno alojado
+
+El prototipo Node y el Worker con D1 local verifican el flujo de Carrera. Falta aplicar las migraciones en Sites y repetir la aceptación en la URL pública con dos perfiles sin login. El [guion de aceptación](../../docs/agents/carrera-sites-acceptance.md) indica las pruebas y la evidencia requerida.
