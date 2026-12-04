@@ -7,13 +7,14 @@ const { setTimeout: wait } = require("node:timers/promises");
 const { createPrototypeServer } = require("../prototype/server.cjs");
 const { dieAtFirstGuard, spawnAtLevelOneExit, climbLevelOneExit } = require("./support/prince-level-one.cjs");
 const {
-  captureGhostSweep, checkGhost, checkGhostJumps, checkRoomsAndStaleGhost, readScene, recordPrinceAndGhost, settle, spawnInRoom,
+  captureGhostSweep, checkGhost, checkGhostInterpolation, checkGhostJumps, checkRoomsAndStaleGhost, readScene, recordPrinceAndGhost, settle, spawnInRoom,
   waitForGhost
 } = require("./support/carrera-ghost.cjs");
 const useSitesWorker = process.argv.includes("--sites-worker");
 const sitesRuntime = useSitesWorker ? require("./support/sites-runtime.cjs") : null;
 const useHosted = process.argv.includes("--hosted");
 const ghostOnly = process.argv.includes("--ghost");
+const interpolationOnly = process.argv.includes("--ghost-interpolation");
 const trialAdmissionOnly = process.argv.includes("--trial-admission");
 const hostName = "Anfitrión de prueba";
 const guestName = "Invitado de prueba";
@@ -626,6 +627,19 @@ async function startRace(host, guest) {
   await ready(host).click();
   await ready(guest).click();
   await Promise.all([host, guest].map((page) => page.getByText("Nivel 1 en marcha", { exact: true }).waitFor()));
+}
+
+async function checkSitesGhostInterpolation(browser, runtime) {
+  await pair(browser, runtime.base, async (host, guest) => {
+    await startRace(host, guest);
+    await checkGhostInterpolation(host, guest, runtime.mf);
+  }, {
+    configureHost: async (page) => {
+      await captureGhostSweep(page);
+      await spawnInRoom(page, 20, 18);
+    },
+    configureGuest: (page) => spawnInRoom(page, 20, 17)
+  });
 }
 
 async function checkRaceSignal(host, guest) {
@@ -1304,6 +1318,11 @@ async function run() {
           await checkTrialAdmission(browser, runtime);
           return;
         }
+        if (interpolationOnly) {
+          assert(runtime, "Ghost interpolation needs the local Sites Worker");
+          await checkSitesGhostInterpolation(browser, runtime);
+          return;
+        }
         if (!ghostOnly) {
           await checkHostPreloadFailure(browser, base, "**/jugar.html",
             { status: 503, contentType: "text/html", body: "<p>Servicio no disponible</p>" },
@@ -1334,17 +1353,12 @@ async function run() {
         }
         await pair(browser, base, async (host, guest) => {
           await startRace(host, guest);
-          if (useSitesWorker) {
-            const sweep = await host.waitForFunction(() => window.ghostSweep);
-            assert.deepEqual(await sweep.jsonValue(), { inside: true, crossesEdge: false });
-            console.log(JSON.stringify({ check: "ghost-shadow-sweep", atlas: "shadow-151", crossesEdge: false }));
-          }
-          const first = await checkGhost(host, guest, useSitesWorker);
-          const second = await checkGhost(guest, host, useSitesWorker);
-          if (useSitesWorker) {
-            assert(first + second > 0, "The Sites Worker must draw movement between observed poses");
-          }
-        }, { configureHost: useSitesWorker ? captureGhostSweep : undefined });
+          await checkGhost(host, guest, useSitesWorker);
+          await checkGhost(guest, host, useSitesWorker);
+        });
+        if (runtime) {
+          await checkSitesGhostInterpolation(browser, runtime);
+        }
         await pair(browser, base, async (host, guest) => {
           await startRace(host, guest);
           await checkRoomsAndStaleGhost(host, guest, guestName, hostName);

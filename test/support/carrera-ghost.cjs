@@ -1,12 +1,15 @@
 "use strict";
 
 const assert = require("node:assert/strict");
+const { performance } = require("node:perf_hooks");
 const { setTimeout: wait } = require("node:timers/promises");
 const { frames: kidFrames } = require("../../assets/gfx/kid.json");
 const { frames: shadowFrames } = require("../../assets/gfx/shadow.json");
 
 const frame = (page) => page.frame({ url: /\/jugar\.html/ });
 const ghostRequests = "**/api/carrera/room/ghost";
+const interpolationFrom = { room: 20, x: 253, y: 55, face: -1, frame: "kid-151" };
+const interpolationTo = { ...interpolationFrom, x: 274 };
 
 function ghostFrame(frame) {
   const shadow = frame.replace("kid-", "shadow-");
@@ -230,7 +233,6 @@ async function checkGhost(host, guest, allowInterpolation = false) {
     movementLagMs: summarize(movementLag),
     exchangeIntervalMs: summarize(exchanges.slice(1).map((time, index) => Math.round(time - exchanges[index])))
   }));
-  return interpolatedFrames;
 }
 
 async function spawnInRoom(page, room, location) {
@@ -243,22 +245,113 @@ async function spawnInRoom(page, room, location) {
 }
 
 async function captureGhostSweep(page) {
-  await page.addInitScript(() => {
+  await page.addInitScript(([from, to]) => {
     document.addEventListener("carrera:ghost-sampler", (event) => {
       const sample = event.detail;
       Object.defineProperty(event, "detail", { value(canTraverse) {
         if (!window.ghostSweep) {
           // An empty row in room 20. Shadow-151 is eight pixels wider than kid-151.
-          const from = { room: 20, x: 289, y: 55, face: -1, frame: "kid-151" };
+          const edge = { ...from, x: 289 };
+          const wall = { room: 20, x: 60, y: 140, face: -1, frame: "kid-15" };
           window.ghostSweep = {
-            inside: canTraverse({ ...from, x: 270 }, { ...from, x: 273 }),
-            crossesEdge: canTraverse(from, { ...from, x: 292 })
+            inside: canTraverse(from, to),
+            crossesEdge: canTraverse(edge, { ...edge, x: 292 }),
+            crossesWall: canTraverse(wall, { ...wall, x: 76 })
           };
         }
         return sample(canTraverse);
       } });
     }, { capture: true, once: true });
-  });
+  }, [interpolationFrom, interpolationTo]);
+}
+
+async function checkGhostInterpolation(observer, runner, worker) {
+  const sweep = await (await observer.waitForFunction(() => window.ghostSweep)).jsonValue();
+  assert.deepEqual(sweep, { inside: true, crossesEdge: false, crossesWall: false });
+  await runner.route(ghostRequests, (route) => route.continue({
+    postData: { ...route.request().postDataJSON(), sample: null }
+  }));
+  const publisher = await runner.waitForRequest((request) => request.url().endsWith("/api/carrera/room/ghost"));
+  const authorization = (await publisher.allHeaders()).authorization;
+  assert(Boolean(authorization), "The fixture needs the local runner's seat");
+  const headers = { authorization, origin: new URL(publisher.url()).origin, "content-type": "application/json" };
+  const replies = [];
+  const expected = new Map();
+  let clock;
+  let failure;
+
+  async function publishBeforePoll(route) {
+    try {
+      const { raceId } = route.request().postDataJSON();
+      async function publish(sample) {
+        const response = await worker.dispatchFetch(publisher.url(), {
+          method: "POST", headers, body: JSON.stringify({ raceId, sample })
+        });
+        assert.equal(response.status, 200);
+        const { elapsedMs } = await response.json();
+        clock = { elapsedMs, receivedAt: performance.now() };
+      }
+      // Stage the fixture through the real Worker before the observer's HTTPS poll.
+      if (!clock) {
+        await publish(null);
+      }
+      // Advance the last Worker time from its receipt to avoid sending a future pose.
+      const observedMs = Math.floor(clock.elapsedMs + (performance.now() - clock.receivedAt));
+      const pose = expected.size % 2 === 0 ? interpolationFrom : interpolationTo;
+      const sequence = 10001 + expected.size;
+      await publish({ sequence, life: 1, observedMs, pose });
+      expected.set(sequence, pose);
+      await route.continue();
+    } catch (error) {
+      const detail = error instanceof assert.AssertionError ? error.message : "The local Worker did not deliver the fixture pose";
+      failure ??= new Error(detail);
+      await route.abort();
+    }
+  }
+
+  function record(response) {
+    if (response.ok() && response.url().endsWith("/api/carrera/room/ghost")) {
+      replies.push(response.json().catch(() => ({})));
+    }
+  }
+
+  observer.on("response", record);
+  await observer.route(ghostRequests, publishBeforePoll);
+  try {
+    const witness = await frame(observer).waitForFunction(([from, to]) => {
+      const game = Phaser.GAMES[0];
+      const { kid, level } = game.state.getCurrentState();
+      const { x: roomX, y: roomY } = level.rooms[from.room];
+      const ghost = game.world.children.find(({ name }) => name === "Carrera Ghost");
+      if (kid.room !== from.room || !ghost?.visible || !ghost.inCamera || !ghost.renderable || ghost.key !== "shadow" ||
+          ghost.frameName !== "shadow-151" || ghost.y - roomY * PrinceJS.ROOM_HEIGHT !== from.y) {
+        return false;
+      }
+      const x = ghost.x - roomX * PrinceJS.ROOM_WIDTH;
+      return x > from.x && x < to.x && x;
+    }, [interpolationFrom, interpolationTo], { timeout: 5000 });
+    if (failure) {
+      throw failure;
+    }
+    const observations = (await Promise.all(replies)).map(({ sample }) => sample)
+      .filter((sample) => expected.has(sample?.sequence));
+    assert(observations.length >= 2);
+    for (const { sequence, pose } of observations) {
+      assert.deepEqual(pose, expected.get(sequence));
+    }
+    console.log(JSON.stringify({
+      check: "ghost-https-interpolation", route: new URL(observer.url()).pathname, room: interpolationFrom.room,
+      endpoints: [interpolationFrom.x, interpolationTo.x], renderedX: await witness.jsonValue(),
+      replies: observations.length, maxAgeMs: Math.max(...observations.map(({ ageMs }) => ageMs)),
+      stepMs: observations.slice(1).map(({ observedMs }, index) => Math.round(observedMs - observations[index].observedMs)),
+      edgeBlocked: !sweep.crossesEdge, wallBlocked: !sweep.crossesWall
+    }));
+  } catch (error) {
+    throw failure ?? error;
+  } finally {
+    observer.off("response", record);
+    await observer.unroute(ghostRequests, publishBeforePoll);
+  }
 }
 
 async function crossTo(page, key, room, cameraX) {
@@ -493,6 +586,6 @@ async function checkRoomsAndStaleGhost(host, guest, guestName, hostName) {
 }
 
 module.exports = {
-  captureGhostSweep, checkGhost, checkGhostJumps, checkRoomsAndStaleGhost, readScene, recordPrinceAndGhost, settle,
+  captureGhostSweep, checkGhost, checkGhostInterpolation, checkGhostJumps, checkRoomsAndStaleGhost, readScene, recordPrinceAndGhost, settle,
   spawnInRoom, waitForGhost
 };

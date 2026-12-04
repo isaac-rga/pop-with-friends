@@ -27,6 +27,25 @@ El formato del fragmento de `carrera.html` es `#trial=<rol>.<capacidad>`, donde 
 - `npm run test:sites:worker` verifica la migración sobre una Sala existente, la doble instancia D1, el consumo único, la separación de cupos y credenciales, y el Resultado HTTPS después de expirar la admisión.
 - `node test/carrera-start-browser.cjs --sites-worker --trial-admission` usa dos contextos sobre HTTPS local. Pierde la respuesta de admisión y fuerza un fallo de carga en cada rol. Verifica la recuperación de ambos asientos, «Reintentar carga», la recarga de página y el primer paso jugable. Comprueba el bloqueo de envíos por HTTP, la ausencia de invitaciones en las URL de las solicitudes y la ausencia de solicitudes de señalización.
 
+## Comparación A/B de la interpolación HTTPS
+
+A corresponde a `81190e8b9d2dfa9e49dac77eb88982bde5a01103` y B a `8fac3fcad12d036fd86cf1c8f326aaf933ae8e34`. Se compilaron por separado y se ejecutaron en orden A, B, B, A, A, B con Chromium 156.0.8078.79, Node 24.22.3 y Miniflare 4.20260730.0. Ambos usaron `/carrera.html`, Workerd, D1 local con las mismas migraciones y dos asientos ordinarios. Se repitieron la aparición y los controles del caso original en Habitación 1 (paso, giro, salto y carrera con caída) en ambos sentidos. La instrumentación temporal leyó las respuestas de la API y el resultado del barrido, sin alterar las poses ni el reloj.
+
+| Revisión | Intermedias que contó la prueba anterior, por repetición | Intermedias que devolvió el sampler | Rechazos del barrido | Medianas de edad por sentido |
+| --- | --- | --- | --- | --- |
+| A | 1, 0, 0 | 1, 0, 0 | 8, 9, 10 | 145–168 ms |
+| B | 0, 0, 1 | 2, 0, 1 | 18, 8, 11 | 115–170 ms |
+
+El criterio anterior habría fallado en dos de tres repeticiones de cada revisión. El barrido descartó pares en Habitación 1 en ambas. En B también se observaron dos devoluciones intermedias que el contador clasificó como poses observadas. Con una secuencia fija en la fila libre de Habitación 20, el barrido no rechazó pares. La entrega a cadencia natural produjo 0, 30 y 7 intermedias en A y 2, 9 y 2 en B. Las respuestas de Ghost recibidas fueron HTTP 200 y los snapshots conservaron las fases de espera, cuenta atrás e inicio con `interpolateGhost: true`. La comparación no mostró una diferencia de contrato ni un fallo específico de admisión. El [caso del muro inferior](https://github.com/isaac-rga/pop-with-friends/blob/17acee50b2216ca63a3bb5e1398a85b32d29c19b/.scratch/carrera-ghost-barrido/issues/01-barrido-sobre-muro-inferior.md) sirvió de referencia para comprobar la geometría.
+
+La prueba del recorrido original conserva la validación de poses y animaciones, aislamiento de mundos, latido y recuperación visual. La aserción de interpolación usa dos extremos fijos en una trayectoria comprobada como libre de Habitación 20. Publica cada extremo con el asiento sintético del corredor antes del poll del observador, fechándolo a partir del reloj del Worker. El navegador recibe la respuesta real por HTTPS del Worker respaldado por D1. La aserción exige que Phaser tenga en cámara un Shadow Man renderizable con una coordenada estrictamente entre ambos extremos. El barrido real sigue rechazando el borde y el trayecto que se superpone con el muro. No se modificaron el renderizado, el suavizado ni la admisión.
+
+Para reproducir la comparación enfocada, compilar cada SHA en su propio checkout, usar las mismas migraciones locales y ejecutar `node test/carrera-start-browser.cjs --sites-worker --ghost-interpolation` con los mismos archivos de prueba y soporte de esta revisión.
+
+Los extremos publicados fueron x=253 y x=274, con y=55 y fotograma `kid-151`. La prueba enfocada pasó 3/3 en A (x=269,67, 254,19 y 255,74) y 3/3 en B (x=253,51, 258,84 y 255,64). Las seis repeticiones conservaron el bloqueo de borde y muro.
+
+Los extremos publicados fueron x=253 y x=274. El sprite dibujó x=269,67, 254,19 y 255,74 en A, y x=253,51, 258,84 y 255,64 en B. Las seis repeticiones verificaron también ambos bloqueos. En un build local desechable, forzar al sampler a devolver únicamente el extremo más reciente hizo fallar la aserción de posición intermedia.
+
 ## Comments
 
 La implementación del ticket 02 queda para revisión en `feature/carrera-rtc-admision-hosted`. Las comprobaciones se ejecutaron sobre Workerd con D1 local y Chromium.
