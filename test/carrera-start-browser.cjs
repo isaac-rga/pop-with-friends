@@ -405,11 +405,15 @@ async function checkRaceRetry(host, guest) {
     clockAdvancesMs, rivalMoved: true, starts: [1, 1] }) + "\n");
 }
 
-async function checkRaceFinish(host, guest) {
+async function startRace(host, guest) {
   await Promise.all([waitReady(host), waitReady(guest)]);
   await ready(host).click();
   await ready(guest).click();
   await Promise.all([host, guest].map((page) => page.getByText("Nivel 1 en marcha", { exact: true }).waitFor()));
+}
+
+async function checkRaceFinish(host, guest) {
+  await startRace(host, guest);
   const iframe = await host.locator("[data-carrera-level]").elementHandle();
   const frame = await iframe.contentFrame();
   const requests = watchForRaceExitRequests(host);
@@ -456,9 +460,37 @@ async function checkRaceFinish(host, guest) {
   assert.deepEqual(requests.map((pathname) => pathname.split("/").at(-1)), ["finish", "finish"]);
   process.stdout.write(JSON.stringify({ check: "level-one-finish", route: new URL(host.url()).pathname, mark,
     reportedMs: reports[0].markMs, retry: true, rivalRunning: true, campaignTransitionBlocked: true }) + "\n");
+
+  const guestFrame = await (await guest.locator("[data-carrera-level]").elementHandle()).contentFrame();
+  const panels = [host, guest].map((page) => page.getByRole("region", { name: "Resultado de Carrera" }));
+  assert.deepEqual(await Promise.all(panels.map((panel) => panel.count())), [0, 0]);
+  const guestReceipt = guest.waitForResponse((response) =>
+    response.url().endsWith("/api/carrera/room/finish") && response.ok());
+  assert.deepEqual(await climbLevelOneExit(guest, guestFrame), [{ number: 1, action: "climbstairs" }]);
+  const { members: finalMembers } = await (await guestReceipt).json();
+  for (const panel of panels) {
+    await panel.getByText(`Ganó ${hostName} (Anfitrión).`, { exact: true }).waitFor();
+    const rows = await panel.getByRole("listitem").all();
+    assert.equal(rows.length, 2);
+    assert.deepEqual(await Promise.all(rows.map(async (row) => [
+      await row.locator(".player-name").textContent(),
+      clockMilliseconds(await row.locator("strong").textContent())
+    ])), [
+      [hostName, shownMs],
+      [guestName, Math.round(finalMembers[1].markMs / 100) * 100]
+    ]);
+  }
+  assert.equal(await panels[0].innerText(), await panels[1].innerText());
+  for (const page of [host, guest]) {
+    assert.equal(await page.getByText("Esperando al rival", { exact: true }).isVisible(), false);
+    assert.equal(await page.getByRole("timer", { name: "Cronómetro" }).count(), 0);
+  }
+  process.stdout.write(JSON.stringify({ check: "shared-result", contexts: 2, sameResult: true,
+    winner: "host", marks: 2 }) + "\n");
 }
 
 async function finishThenLeave(host, guest) {
+  await startRace(host, guest);
   const iframe = await guest.locator("[data-carrera-level]").elementHandle();
   const frame = await iframe.contentFrame();
   const releaseReport = Promise.withResolvers();
@@ -486,11 +518,32 @@ async function finishThenLeave(host, guest) {
     const { members } = await response.json();
     assert.equal(members[1].markMs, markMs);
     await host.getByText("Rival desconectado", { exact: true }).waitFor();
+    assert(await clock(host).isVisible());
     process.stdout.write(JSON.stringify({ check: "finish-then-leave", pendingMarkPreserved: true }) + "\n");
   } finally {
     releaseReport.resolve();
     await guest.unroute(finishRoute);
   }
+}
+
+async function checkExpiredRace(host, guest, ageRaceStart) {
+  const response = await host.waitForResponse((reply) => reply.ok() && reply.url().endsWith("/api/carrera/room"));
+  const { startedAtMs } = await response.json();
+  const pages = [host, guest];
+  const requests = pages.map(watchForRaceExitRequests);
+  assert.equal((await ageRaceStart(startedAtMs, 600000)).meta.changes, 1);
+  const panels = await Promise.all(pages.map(async (page) => {
+    const panel = page.getByRole("region", { name: "Resultado de Carrera" });
+    await panel.getByText("Sin ganador.", { exact: true }).waitFor();
+    assert.equal(await panel.getByText("No terminó", { exact: true }).count(), 2);
+    assert.equal(await page.getByRole("timer", { name: "Cronómetro" }).count(), 0);
+    assert.equal(await page.locator("[data-carrera-level]").evaluate((frame) => frame.inert), true);
+    return panel.innerText();
+  }));
+  assert.equal(panels[0], panels[1]);
+  assert.deepEqual(requests.flat(), []);
+  process.stdout.write(JSON.stringify({ check: "shared-expiry", contexts: 2, sameResult: true,
+    noWinner: true, stop: true }) + "\n");
 }
 
 async function checkSoloFinish(browser, base) {
@@ -551,6 +604,10 @@ async function departureAfterStart(host, guest) {
   await guest.getByRole("alert").filter({ hasText: "Esta sala ya arrancó." }).waitFor();
   assert.equal(await guest.evaluate(() => window.raceTicks.length), 0);
   await host.getByText("Rival desconectado", { exact: true }).waitFor();
+  if (!useHosted) {
+    await host.getByText("El rival no terminó.", { exact: true }).waitFor();
+    assert.equal(await host.getByRole("region", { name: "Resultado de Carrera" }).count(), 0);
+  }
   const frame = host.frameLocator("[data-carrera-level]");
   await frame.locator("canvas").click();
   await host.keyboard.down("ArrowRight");
@@ -716,12 +773,15 @@ async function run() {
       }
       const base = runtime ? runtime.base : `http://127.0.0.1:${server.address().port}${basePath}/`;
       try {
-        await pair(browser, base, async (host, guest) => {
-          await checkRaceFinish(host, guest);
-          await finishThenLeave(host, guest);
-        }, { configureHost: spawnAtLevelOneExit, configureGuest: spawnAtLevelOneExit });
+        await pair(browser, base, checkRaceFinish, { configureHost: spawnAtLevelOneExit, configureGuest: spawnAtLevelOneExit });
+        await pair(browser, base, finishThenLeave, { configureGuest: spawnAtLevelOneExit });
         await checkSoloFinish(browser, base);
-        await pair(browser, base, checkRaceClock);
+        await pair(browser, base, async (host, guest) => {
+          await checkRaceClock(host, guest);
+          if (runtime) {
+            await checkExpiredRace(host, guest, runtime.ageRaceStart);
+          }
+        });
         await pair(browser, base, checkRaceRetry);
         for (let trial = 1; trial <= trials; trial++) {
           let release;

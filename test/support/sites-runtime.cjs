@@ -28,7 +28,16 @@ async function openRuntime({ dual = false } = {}) {
       await db.batch(migration.split("--> statement-breakpoint").map((part) => db.prepare(part.trim())));
     }
     const base = (await mf.ready).origin + "/";
-    return { mf, db, base, close: () => mf.dispose() };
+    function ageRaceStart(startedAtMs, elapsedMs) {
+      // Advance the fixture's race age without changing the live heartbeats.
+      return db.prepare(`
+        UPDATE carrera_rooms
+        SET state = json_set(state, '$.deadline', CAST(ROUND(unixepoch('subsec') * 1000) AS INTEGER) - ?),
+            version = version + 1
+        WHERE json_extract(state, '$.deadline') = ?
+      `).bind(elapsedMs, startedAtMs).run();
+    }
+    return { mf, db, base, ageRaceStart, close: () => mf.dispose() };
   } catch (error) {
     await mf.dispose();
     throw error;

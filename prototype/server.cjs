@@ -22,6 +22,7 @@ function json(response, status, body) {
 const root = path.resolve(__dirname, "..");
 const mime = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
   ".json": "application/json", ".png": "image/png", ".svg": "image/svg+xml", ".mp3": "audio/mpeg",
   ".fnt": "application/xml", ".webmanifest": "application/manifest+json"
 };

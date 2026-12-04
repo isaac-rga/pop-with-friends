@@ -6,7 +6,7 @@ const { setTimeout: wait } = require("node:timers/promises");
 const { openRuntime } = require("./support/sites-runtime.cjs");
 
 test("two Workers share seat claims, starts, finish marks and expiration in D1", { timeout: 30000 }, async (t) => {
-  const { mf, db, base, close } = await openRuntime({ dual: true });
+  const { mf, db, base, ageRaceStart, close } = await openRuntime({ dual: true });
   t.after(close);
   const a = await mf.getWorker("first");
   const b = await mf.getWorker("second");
@@ -77,17 +77,17 @@ test("two Workers share seat claims, starts, finish marks and expiration in D1",
   const countdown = JSON.parse(await db.prepare("SELECT state FROM carrera_rooms").first("state"));
   assert.equal(countdown.started, false);
 
-  const startObservations = [];
-  for (let i = 0; i < 35 && !startObservations.length; i++) {
-    const pair = await Promise.all([snapshot(b, activeHost), snapshot(a, guest)]);
-    if (pair.some(({ phase }) => phase === "started")) {
-      startObservations.push(...pair);
-    } else {
+  async function waitForStart(hostSeat, guestSeat) {
+    for (let i = 0; i < 35; i++) {
+      const pair = await Promise.all([snapshot(b, hostSeat), snapshot(a, guestSeat)]);
+      if (pair.every(({ phase }) => phase === "started")) {
+        return pair;
+      }
       await wait(110);
     }
+    assert.fail("Both Workers must observe the common start");
   }
-  assert(startObservations.some(({ phase }) => phase === "started"));
-  const [hostClock, guestClock] = await Promise.all([snapshot(b, activeHost), snapshot(a, guest)]);
+  const [hostClock, guestClock] = await waitForStart(activeHost, guest);
   for (const clock of [hostClock, guestClock]) {
     assert.equal(clock.phase, "started");
     assert.equal(clock.startedAtMs, countdown.deadline);
@@ -106,34 +106,87 @@ test("two Workers share seat claims, starts, finish marks and expiration in D1",
   const report = (worker, member, markMs) => call(worker, "room/finish", {
     body: { markMs }, token: member.memberToken
   });
-  assert.equal((await report(a, activeHost, 42350)).status, 200);
   const replies = await Promise.all([
-    report(b, activeHost, 50000), report(a, activeHost, 60000),
-    report(a, guest, 51049.5), report(b, guest, 51250)
+    report(b, activeHost, 42350), report(a, activeHost, 42400),
+    report(a, guest, 42449.5), report(b, guest, 42390)
   ]);
   for (const reply of replies) {
     assert.equal(reply.status, 200);
   }
   const reported = await Promise.all(replies.map((reply) => reply.json()));
+  const hostMark = reported[0].members[0].markMs;
+  assert([42350, 42400].includes(hostMark));
+  assert.equal(reported[1].members[0].markMs, hostMark);
   const guestMark = reported[2].members[1].markMs;
-  assert([51049.5, 51250].includes(guestMark));
+  assert([42449.5, 42390].includes(guestMark));
   assert.equal(reported[3].members[1].markMs, guestMark);
+  const tie = {
+    outcome: "tie",
+    members: [
+      { role: "host", name: hostName, outcome: "finished", markTenths: 424 },
+      { role: "guest", name: guestName, outcome: "finished", markTenths: 424 }
+    ]
+  };
   for (const [worker, member] of [[b, activeHost], [a, guest]]) {
     const room = await snapshot(worker, member);
-    assert.deepEqual(room.members.map(({ markMs }) => markMs), [42350, guestMark]);
+    assert.deepEqual(room.members.map(({ markMs }) => markMs), [hostMark, guestMark]);
+    assert.deepEqual(room.result, tie);
   }
+  const duplicate = await report(a, activeHost, 350);
+  assert.equal(duplicate.status, 200);
+  assert.deepEqual((await duplicate.json()).result, tie);
   for (const token of [undefined, host.invitation, host.resumeToken, host.memberToken]) {
     const response = await call(b, "room", { token });
     assert.equal(response.status, 401);
-    assert(!Object.hasOwn(await response.json(), "members"));
+    const body = await response.json();
+    assert(!Object.hasOwn(body, "members"));
+    assert(!Object.hasOwn(body, "result"));
   }
   assert.equal((await call(b, "resume", {
     body: { invitation: host.invitation }, token: guest.resumeToken
   })).status, 410);
   await snapshot(a, guest, "room/unavailable", "POST");
-  const departed = (await snapshot(b, activeHost)).members[1];
+  const afterDeparture = await snapshot(b, activeHost);
+  const departed = afterDeparture.members[1];
   assert.equal(departed.connected, false);
   assert.equal(departed.markMs, guestMark);
+  assert.deepEqual(afterDeparture.result, tie);
+
+  const newHostResponse = await call(a, "rooms", { body: { name: hostName } });
+  assert.equal(newHostResponse.status, 201);
+  const newHost = await newHostResponse.json();
+  const newGuestResponse = await call(b, "join", { body: { name: guestName, invitation: newHost.invitation } });
+  assert.equal(newGuestResponse.status, 201);
+  const newGuest = await newGuestResponse.json();
+  await Promise.all([
+    snapshot(b, newHost, "room/loaded", "POST"), snapshot(a, newGuest, "room/loaded", "POST")
+  ]);
+  await Promise.all([
+    snapshot(a, newHost, "room/ready?revision=0", "POST"), snapshot(b, newGuest, "room/ready?revision=0", "POST")
+  ]);
+  const [newRace] = await waitForStart(newHost, newGuest);
+  const departure = await snapshot(b, newHost, "room/unavailable", "POST");
+  assert.deepEqual(departure.result, {
+    outcome: "pending",
+    members: [
+      { role: "host", name: hostName, outcome: "unfinished" },
+      { role: "guest", name: guestName, outcome: "racing" }
+    ]
+  });
+  assert.equal((await report(a, newHost, 600)).status, 410);
+
+  assert.equal((await ageRaceStart(newRace.startedAtMs, 600000)).meta.changes, 1);
+  const [lateMark, expired] = await Promise.all([report(a, newGuest, 599999), snapshot(b, newGuest)]);
+  assert.equal(lateMark.status, 200);
+  assert(expired.elapsedMs >= 600000);
+  assert.equal(expired.members[1].connected, true);
+  const noWinner = {
+    outcome: "no_winner",
+    members: departure.result.members.map((member) => ({ ...member, outcome: "unfinished" }))
+  };
+  assert.deepEqual(expired.result, noWinner);
+  assert.deepEqual((await lateMark.json()).result, noWinner);
+  assert.deepEqual((await snapshot(a, newGuest, "room/unavailable", "POST")).result, noWinner);
 
   // Inject a past expiry via the test binding to verify both logical and physical TTL.
   await db.prepare("UPDATE carrera_rooms SET expires_at = 0").run();

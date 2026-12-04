@@ -191,6 +191,16 @@ async function bothReady(host, guest) {
   return (await guest("ready")).body;
 }
 
+async function startRace({ host, guest, advance }) {
+  await bothReady(host, guest);
+  for (let i = 0; i < 3; i++) {
+    advance(1000);
+    await host();
+    await guest();
+  }
+  assert.equal((await host()).body.phase, "started");
+}
+
 test("both Listo schedule one full three-second countdown and never start twice", async (t) => {
   const { host, guest, advance } = await racePair(t);
   const scheduled = await bothReady(host, guest);
@@ -337,6 +347,13 @@ test("the room preserves the first local mark per seat and shares it only with p
   const second = await guest("unavailable", 0, { markMs: 1049.5 });
   assert.equal(second.status, 200);
   assert.deepEqual(second.body.members.map(({ markMs }) => markMs), [350, 1049.5]);
+  assert.deepEqual(second.body.result, {
+    outcome: "winner", winnerRole: "host",
+    members: [
+      { role: "host", name: "Anfitrión", outcome: "finished", markTenths: 4 },
+      { role: "guest", name: "Invitado", outcome: "finished", markTenths: 10 }
+    ]
+  });
   assert.equal(second.body.members[1].connected, false);
   assert.equal((await guest("finish", 0, { markMs: 1100 })).status, 410);
   assert.equal((await host()).body.members[1].markMs, 1049.5);
@@ -351,4 +368,106 @@ test("the room preserves the first local mark per seat and shares it only with p
   const invited = await join();
   assert.equal(invited.status, 410);
   assert.equal((await invited.json()).members, undefined);
+});
+
+test("both seats receive the same stable tie at the displayed tenth", async (t) => {
+  const pair = await racePair(t);
+  const { host, guest, advance } = pair;
+  await startRace(pair);
+  assert.deepEqual((await guest()).body.result, {
+    outcome: "pending",
+    members: [
+      { role: "host", name: "Anfitrión", outcome: "racing" },
+      { role: "guest", name: "Invitado", outcome: "racing" }
+    ]
+  });
+
+  const reports = await Promise.all([host("finish", 0, { markMs: 42350 }), guest("finish", 0, { markMs: 42449.5 })]);
+  assert(reports.every(({ status }) => status === 200));
+  const tie = {
+    outcome: "tie",
+    members: [
+      { role: "host", name: "Anfitrión", outcome: "finished", markTenths: 424 },
+      { role: "guest", name: "Invitado", outcome: "finished", markTenths: 424 }
+    ]
+  };
+  assert.deepEqual((await host()).body.result, tie);
+  assert.deepEqual((await guest()).body.result, tie);
+  assert.deepEqual((await guest("finish", 0, { markMs: 51000 })).body.result, tie);
+  assert.deepEqual((await guest("unavailable")).body.result, tie);
+  advance(600000);
+  assert.deepEqual((await host("unavailable")).body.result, tie);
+});
+
+test("a departure before Meta leaves the result pending until the survivor crosses", async (t) => {
+  const pair = await racePair(t);
+  const { host, guest, advance } = pair;
+  await startRace(pair);
+
+  const pending = {
+    outcome: "pending",
+    members: [
+      { role: "host", name: "Anfitrión", outcome: "unfinished" },
+      { role: "guest", name: "Invitado", outcome: "racing" }
+    ]
+  };
+  assert.deepEqual((await host("unavailable")).body.result, pending);
+  assert.deepEqual((await guest()).body.result, pending);
+  assert.equal((await host("finish", 0, { markMs: 0 })).status, 410);
+
+  advance(1000);
+  const finished = {
+    outcome: "winner", winnerRole: "guest",
+    members: [pending.members[0], { role: "guest", name: "Invitado", outcome: "finished", markTenths: 9 }]
+  };
+  assert.deepEqual((await guest("finish", 0, { markMs: 949.5 })).body.result, finished);
+  assert.deepEqual((await guest("unavailable")).body.result, finished);
+});
+
+test("silence makes both seats No terminó when neither crossed Meta", async (t) => {
+  const pair = await racePair(t);
+  const { host, guest, advance } = pair;
+  await startRace(pair);
+  advance(1499);
+  await host();
+  advance(1);
+  const { body: { result: pending } } = await host();
+  assert.equal(pending.outcome, "pending");
+  assert.deepEqual(pending.members.map(({ outcome }) => outcome), ["racing", "unfinished"]);
+  assert.equal((await guest()).status, 410);
+  const { body: { result } } = await host("unavailable");
+  assert.equal(result.outcome, "no_winner");
+  assert.equal(result.winnerRole, undefined);
+  assert.deepEqual(result.members.map(({ outcome }) => outcome), ["unfinished", "unfinished"]);
+});
+
+test("the ten-minute boundary keeps the last eligible Marca and rejects a late Meta", async (t) => {
+  const pair = await racePair(t);
+  const { host, guest, advance } = pair;
+  await startRace(pair);
+  for (let elapsed = 0; elapsed < 599999;) {
+    const step = Math.min(1400, 599999 - elapsed);
+    advance(step);
+    elapsed += step;
+    await Promise.all([host(), guest()]);
+  }
+  const lastEligible = await host("finish", 0, { markMs: 599999 });
+  assert.equal(lastEligible.body.elapsedMs, 599999);
+  assert.equal(lastEligible.body.result.outcome, "pending");
+  assert.deepEqual(lastEligible.body.result.members.map(({ outcome }) => outcome), ["finished", "racing"]);
+
+  advance(1);
+  const atLimit = await guest("finish", 0, { markMs: 599998 });
+  assert.equal(atLimit.body.elapsedMs, 600000);
+  const finished = {
+    outcome: "winner", winnerRole: "host",
+    members: [
+      { role: "host", name: "Anfitrión", outcome: "finished", markTenths: 6000 },
+      { role: "guest", name: "Invitado", outcome: "unfinished" }
+    ]
+  };
+  assert.deepEqual(atLimit.body.result, finished);
+  assert.deepEqual((await host()).body.result, finished);
+  assert.deepEqual((await guest("unavailable", 0, { markMs: 599998 })).body.result, finished);
+  assert.deepEqual((await host("finish", 0, { markMs: 0 })).body.result, finished);
 });

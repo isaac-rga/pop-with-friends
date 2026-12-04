@@ -1,3 +1,5 @@
+import { roundMarkToTenths } from "../assets/carrera/race-time.mjs";
+
 export class RoomError extends Error {
   constructor(status, code, message) {
     super(message);
@@ -16,6 +18,7 @@ function displayName(value) {
 const COUNTDOWN_MS = 3000;
 const AVAILABILITY_MS = 1500;
 const RESERVATION_MS = 60000;
+const RACE_LIMIT_MS = 10 * 60 * 1000;
 
 function recordMark(room, member, markMs) {
   if (!room.started) {
@@ -24,7 +27,27 @@ function recordMark(room, member, markMs) {
   if (!Number.isFinite(markMs) || markMs < 0 || markMs > Number.MAX_SAFE_INTEGER) {
     throw new RoomError(400, "invalid_mark", "Envía una marca válida en milisegundos.");
   }
-  member.markMs ??= markMs;
+  if (!room.timedOut) {
+    member.markMs ??= markMs;
+  }
+}
+
+function raceResult(room) {
+  const members = room.members.map(({ role, name, markMs, connected }) => markMs === undefined
+    ? { role, name, outcome: connected && !room.timedOut ? "racing" : "unfinished" }
+    : { role, name, outcome: "finished", markTenths: roundMarkToTenths(markMs) });
+  if (members.some((member) => member.outcome === "racing")) {
+    return { outcome: "pending", members };
+  }
+  const [first, second] = members.filter((member) => member.outcome === "finished");
+  if (!first) {
+    return { outcome: "no_winner", members };
+  }
+  if (first.markTenths === second?.markTenths) {
+    return { outcome: "tie", members };
+  }
+  const winner = !second || first.markTenths < second.markTenths ? first : second;
+  return { outcome: "winner", winnerRole: winner.role, members };
 }
 
 // Shared room transitions. The caller owns persistence and the clock.
@@ -166,7 +189,7 @@ export class Rooms {
     return {
       phase: started ? "started" : deadline !== null ? "countdown" : "waiting",
       ...(deadline !== null && !started ? { remainingMs: deadline - now } : {}),
-      ...(started ? { startedAtMs: deadline, elapsedMs: now - deadline } : {}),
+      ...(started ? { startedAtMs: deadline, elapsedMs: now - deadline, result: raceResult(room) } : {}),
       ...(revision ? { revision } : {}),
       ...(cancelled ? { cancelled } : {}),
       members: room.members.map(({ role, name, loaded, ready, connected, markMs }) => ({
@@ -213,6 +236,9 @@ export class Rooms {
     }
     this.expireConnections(room, now);
     if (room.started) {
+      if (now >= room.deadline + RACE_LIMIT_MS) {
+        room.timedOut = true;
+      }
       return;
     }
 

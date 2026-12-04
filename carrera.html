@@ -53,7 +53,13 @@
         <p id="race-time" hidden>Cronómetro <span id="race-clock" role="timer" aria-label="Cronómetro"></span></p>
         <p id="race-mark" hidden>Marca <strong id="race-mark-time"></strong></p>
         <p id="rival-status" role="status" hidden>Rival desconectado</p>
+        <p id="rival-outcome" role="status" hidden>El rival no terminó.</p>
         <p id="race-connection" role="status" hidden>Se perdió la conexión con la sala. Puedes seguir jugando.</p>
+        <section id="race-result" class="panel" aria-labelledby="race-result-title" hidden>
+          <h2 id="race-result-title">Resultado de Carrera</h2>
+          <p id="race-outcome" role="status"></p>
+          <ul id="race-results" aria-label="Marcas y desenlaces"></ul>
+        </section>
         <p id="next-room" hidden><a href="carrera.html">Crear una sala nueva</a></p>
       </section>
       <noscript><p>Activa JavaScript para crear o abrir una sala. Puedes seguir usando los enlaces de navegación.</p></noscript>

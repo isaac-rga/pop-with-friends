@@ -1,7 +1,9 @@
 import { createRoomClient } from "./transport.js";
+import { formatRaceTime, roundMarkToTenths } from "./race-time.mjs";
 
 const client = createRoomClient();
 const element = (id) => document.getElementById(id);
+const roleNames = { host: "Anfitrión", guest: "Invitado" };
 let invitation = new URLSearchParams(window.location.hash.slice(1)).get("invitation");
 let lastSnapshot;
 let timer;
@@ -20,6 +22,8 @@ let clockRevision;
 let elapsedMs = 0;
 let markMs;
 let markSaved = false;
+let rivalOutcome;
+let resultShown = false;
 
 function showError(message) {
   element("error").textContent = message;
@@ -49,20 +53,13 @@ function sampleElapsedMs(now) {
   return elapsedMs;
 }
 
-function formatRaceTime(ms) {
-  const tenths = Math.round(ms / 100);
-  const minutes = String(Math.floor(tenths / 600)).padStart(2, "0");
-  const seconds = String(Math.floor(tenths / 10) % 60).padStart(2, "0");
-  return `${minutes}:${seconds},${tenths % 10}`;
-}
-
 function startClock() {
   const clock = element("race-clock");
   function paintClock(now) {
-    if (markMs !== undefined) {
+    if (markMs !== undefined || resultShown) {
       return;
     }
-    const display = formatRaceTime(sampleElapsedMs(now));
+    const display = formatRaceTime(roundMarkToTenths(sampleElapsedMs(now)));
     if (clock.textContent !== display) {
       clock.textContent = display;
     }
@@ -72,21 +69,66 @@ function startClock() {
   element("race-time").hidden = false;
 }
 
+function showMarkStatus() {
+  element("race-status").textContent = rivalOutcome === "racing" ? "Esperando al rival" : "Confirmando la Marca…";
+}
+
 function finishRace() {
-  if (!started || markMs !== undefined) {
+  if (!started || markMs !== undefined || resultShown) {
     return;
   }
   markMs = sampleElapsedMs(performance.now());
   element("race-time").hidden = true;
-  element("race-mark-time").textContent = formatRaceTime(markMs);
+  element("race-mark-time").textContent = formatRaceTime(roundMarkToTenths(markMs));
   element("race-mark").hidden = false;
-  element("race-status").textContent = "Esperando al rival";
+  showMarkStatus();
   element("race-connection").textContent = "Se perdió la conexión con la sala.";
   frame.inert = true;
   if (timer !== undefined) {
     window.clearTimeout(timer);
     refresh();
   }
+}
+
+function renderRaceResult(room) {
+  const { result } = room;
+  rivalOutcome = result.members.find((member) => member.role !== role).outcome;
+  if (result.outcome === "pending") {
+    const rival = room.members.find((member) => member.role !== role);
+    element("rival-status").hidden = rival.connected;
+    element("rival-outcome").hidden = rivalOutcome !== "unfinished";
+    if (markMs !== undefined) {
+      showMarkStatus();
+    }
+    return;
+  }
+
+  resultShown = true;
+  frame.inert = true;
+  frame.dispatchEvent(new CustomEvent("carrera:stop"));
+  for (const id of ["race-status", "race-time", "race-mark", "rival-status", "rival-outcome"]) {
+    element(id).hidden = true;
+  }
+  element("race-results").replaceChildren(...result.members.map((member) => {
+    const row = document.createElement("li");
+    const label = document.createElement("div");
+    const name = document.createElement("span");
+    name.className = "player-name";
+    name.textContent = member.name;
+    const seat = document.createElement("span");
+    seat.className = "role";
+    seat.textContent = roleNames[member.role];
+    label.append(name, seat);
+    const finished = member.outcome === "finished";
+    const value = document.createElement(finished ? "strong" : "span");
+    value.textContent = finished ? formatRaceTime(member.markTenths) : "No terminó";
+    row.append(label, value);
+    return row;
+  }));
+  const winner = result.members.find((member) => member.role === result.winnerRole);
+  element("race-result").hidden = false;
+  element("race-outcome").textContent = winner ? `Ganó ${winner.name} (${roleNames[winner.role]}).` :
+    result.outcome === "tie" ? "Empate." : "Sin ganador.";
 }
 
 function render(room) {
@@ -99,8 +141,7 @@ function render(room) {
   readinessRevision = room.revision ?? 0;
   element("ready").disabled = !prepared || !self?.loaded || self.ready || started;
   if (started) {
-    const rival = room.members.find((member) => member.role !== role);
-    element("rival-status").hidden = Boolean(rival?.connected);
+    renderRaceResult(room);
     return;
   }
   if (room.phase === "started" && prepared) {
@@ -115,6 +156,7 @@ function render(room) {
     frame.tabIndex = 0;
     frame.focus();
     frame.dispatchEvent(new CustomEvent("carrera:start"));
+    renderRaceResult(room);
   } else if (room.phase === "countdown") {
     element("preparation").textContent = `Salida en ${Math.ceil(room.remainingMs / 1000)}…`;
   } else if (!failed) {
@@ -132,7 +174,7 @@ function renderMembers(members) {
     name.textContent = member.name;
     const role = document.createElement("span");
     role.className = "role";
-    role.textContent = member.role === "host" ? "Anfitrión" : "Invitado";
+    role.textContent = roleNames[member.role];
     const status = document.createElement("span");
     status.className = "small";
     status.textContent = !member.connected ? "Asiento reservado" :
@@ -201,7 +243,7 @@ async function refresh() {
       element("connection").textContent = "No se pudo actualizar la sala. Se volverá a intentar.";
     }
   }
-  if (!leaving && !closed && !failed) {
+  if (!leaving && !closed && !failed && !resultShown) {
     timer = window.setTimeout(refresh, started ? 250 : 100);
   }
 }

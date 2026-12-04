@@ -25,6 +25,7 @@ if (!bindingName(manifest.r2)) {
 
 const mime = new Map(Object.entries({
   html: "text/html; charset=utf-8", js: "text/javascript; charset=utf-8", css: "text/css; charset=utf-8",
+  mjs: "text/javascript; charset=utf-8",
   json: "application/json", webmanifest: "application/manifest+json", png: "image/png", svg: "image/svg+xml",
   mp3: "audio/mpeg", fnt: "application/xml"
 }));
@@ -72,7 +73,8 @@ async function source(file, imports = []) {
 }
 
 const worker = [
-  await source("shared/rooms.mjs"),
+  await source("assets/carrera/race-time.mjs"),
+  await source("shared/rooms.mjs", ['import { roundMarkToTenths } from "../assets/carrera/race-time.mjs";']),
   await source("sites/d1-rooms.mjs", ['import { Rooms, RoomError, randomToken } from "../shared/rooms.mjs";']),
   `const roomsBinding = ${JSON.stringify(manifest.d1)};`,
   `const assets = ${JSON.stringify(assets)};`,

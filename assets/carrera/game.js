@@ -47,6 +47,11 @@ export function registerRaceGame(game, frame) {
   let retryTimer;
   let retryQueued = false;
   let finished = false;
+  frame.addEventListener("carrera:stop", () => {
+    finished = true;
+    window.clearTimeout(retryTimer);
+    retryTimer = undefined;
+  }, { once: true });
   level.update = function () {
     if (!finished) {
       PrinceJS.Game.prototype.update.call(this);
@@ -91,7 +96,7 @@ export function registerRaceGame(game, frame) {
   };
 
   level.handleDead = function () {
-    if (retryTimer !== undefined || retryQueued || this.kid.alive) {
+    if (finished || retryTimer !== undefined || retryQueued || this.kid.alive) {
       return;
     }
     const retryAt = performance.now() + 3000;
