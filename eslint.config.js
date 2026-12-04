@@ -45,5 +45,15 @@ module.exports = [
       "no-var": ["error"],
       "no-prototype-builtins": ["off"]
     }
+  },
+  {
+    files: ["assets/carrera/*.js"],
+    languageOptions: {
+      sourceType: "module",
+      globals: globals.browser
+    },
+    rules: {
+      strict: ["error", "never"]
+    }
   }
 ];

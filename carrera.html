@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Carrera · Sala privada</title>
+    <link rel="icon" href="assets/web/favicon.png" />
+    <link rel="stylesheet" href="assets/carrera/carrera.css" />
+    <script type="module" src="assets/carrera/lobby.js"></script>
+  </head>
+  <body>
+    <a class="skip" href="#content">Saltar al contenido</a>
+    <header>
+      <a class="brand" href="./">PRINCE OF PERSIA / ONLINE</a>
+      <nav aria-label="Navegación principal"><a href="./">Plan</a><a href="jugar.html">Jugar individual</a></nav>
+    </header>
+    <main id="content" tabindex="-1">
+      <p class="eyebrow">Carrera · Prototipo de sala</p>
+      <h1>Una invitación.<br />Dos jugadores.</h1>
+      <p class="lead">Encuéntrate con tu rival en una sala privada. Comparte el enlace solo con la persona que quieres invitar.</p>
+      <p class="notice">Este prototipo permite crear la sala y encontrarse. El arranque de la partida todavía no está disponible.</p>
+      <p id="error" role="alert" hidden></p>
+      <section id="entry" class="panel" aria-labelledby="entry-title">
+        <span class="step" aria-hidden="true">01 / ENCUENTRO</span>
+        <h2 id="entry-title">Crea una sala</h2>
+        <p id="entry-description">Tú serás el anfitrión. Habrá un asiento para tu invitado.</p>
+        <form id="entry-form">
+          <label for="name">Tu nombre</label>
+          <input id="name" name="name" type="text" maxlength="40" autocomplete="off" required aria-describedby="name-note" />
+          <p id="name-note" class="small">Usa un apodo de 1 a 40 caracteres.</p>
+          <button id="submit" type="submit">Crear sala</button>
+        </form>
+      </section>
+      <section id="room" class="panel" aria-labelledby="room-title" hidden>
+        <span class="step" aria-hidden="true">02 / SALA PRIVADA</span>
+        <h2 id="room-title" tabindex="-1">Tu sala</h2>
+        <p id="occupancy" role="status"></p>
+        <ul id="members" aria-label="Jugadores"></ul>
+        <div id="invitation-panel" hidden>
+          <label for="invitation">Enlace de invitación</label>
+          <div class="invite-row"><input id="invitation" type="text" readonly /><button id="copy" type="button">Copiar enlace</button></div>
+          <p id="copy-status" class="small" role="status">Compártelo en privado con tu invitado.</p>
+        </div>
+        <p id="connection" class="small" role="status"></p>
+        <p class="notice">En este prototipo no se recupera el asiento al recargar. Los asientos se conservan hasta que se reinicia la prueba.</p>
+      </section>
+      <noscript><p>Activa JavaScript para crear o abrir una sala. Puedes seguir usando los enlaces de navegación.</p></noscript>
+      <footer>Primero encontrarnos. Después, correr juntos. <a href="./#roadmap">Ver el plan de desarrollo →</a></footer>
+    </main>
+  </body>
+</html>

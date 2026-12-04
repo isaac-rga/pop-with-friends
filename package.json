@@ -11,6 +11,9 @@
   },
   "scripts": {
     "start": "http-server",
+    "prototype": "node prototype/server.cjs",
+    "test": "node --test test/*.test.cjs",
+    "test:rooms:browser": "node test/carrera-browser.cjs",
     "convert": "node converter/index.js",
     "convert:own:99": "node converter/index.js './converter/98 - Own/level1.xml' 98",
     "convert:own:100": "node converter/index.js './converter/98 - Own/level2.xml' 98",

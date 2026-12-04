@@ -11,6 +11,14 @@ Prince of Persia reimplementation written in HTML5 / JavaScript (MS-DOS version)
 - Para probar: `npm install`, `npm start` y abrir `http://localhost:8080/`. Los parámetros del juego se usan en su nueva ruta, por ejemplo `http://localhost:8080/jugar.html?level=1&strength=50`.
 - Las rutas relativas permiten servir también bajo un prefijo, por ejemplo `/pop-with-friends/`.
 
+## Prototipo local de Sala de Carrera
+
+`npm run prototype` inicia el sitio y la Sala en `http://127.0.0.1:3000/`. No requiere instalar dependencias: usa módulos nativos de Node. Entra por **Entrar a Carrera**, crea una Sala con un apodo y abre la invitación en otro contexto de navegador. **Jugar** conserva el juego individual.
+
+Este corte solo prueba creación e invitación de dos participantes. No incluye Listo, inicio sincronizado, recuperación ni detección de desconexiones. Los nombres y asientos permanecen en memoria hasta detener el proceso; no se despliega a Sites. `npm start` sigue siendo un servidor estático y no aporta el estado compartido de la Sala.
+
+Pruebas y decisiones reversibles: [guía del prototipo](docs/agents/carrera-prototype.md). `npm test` ejecuta las pruebas HTTP sin dependencias externas; `npm run test:rooms:browser` usa Playwright y Chromium ya disponibles.
+
 ## Play Online
 
 - Browser: https://princejs.com

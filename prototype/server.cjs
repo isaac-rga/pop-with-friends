@@ -1,0 +1,151 @@
+"use strict";
+
+const http = require("node:http");
+const fs = require("node:fs/promises");
+const path = require("node:path");
+const { Rooms, RoomError } = require("./rooms.cjs");
+
+const responseHeaders = {
+  "Cache-Control": "no-store",
+  "X-Content-Type-Options": "nosniff",
+  "Referrer-Policy": "no-referrer"
+};
+
+function json(response, status, body) {
+  response.writeHead(status, {
+    ...responseHeaders,
+    "Content-Type": "application/json; charset=utf-8"
+  });
+  response.end(JSON.stringify(body));
+}
+
+const root = path.resolve(__dirname, "..");
+const mime = {
+  ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
+  ".json": "application/json", ".png": "image/png", ".svg": "image/svg+xml", ".mp3": "audio/mpeg",
+  ".fnt": "application/xml", ".webmanifest": "application/manifest+json"
+};
+
+async function staticFile(response, pathname, method) {
+  let resource;
+  try {
+    resource = decodeURIComponent(pathname).slice(1);
+  } catch {
+    throw new RoomError(404, "not_found", "Ruta no disponible.");
+  }
+  if (!resource) {
+    resource = "index.html";
+  } else if (resource === "planning/") {
+    resource = "planning/index.html";
+  }
+  const allowed = ["index.html", "jugar.html", "carrera.html", "site.webmanifest", "planning/index.html"].includes(resource) ||
+    ["assets/", "src/", "lib/"].some((prefix) => resource.startsWith(prefix));
+  if (!allowed || resource.includes("\\") || resource.split("/").some((part) => part === ".." || part.startsWith("."))) {
+    throw new RoomError(404, "not_found", "Ruta no disponible.");
+  }
+  let content;
+  try {
+    const file = await fs.realpath(path.join(root, resource));
+    if (!file.startsWith(root + path.sep)) {
+      throw new Error("Outside root");
+    }
+    content = await fs.readFile(file);
+  } catch {
+    throw new RoomError(404, "not_found", "Ruta no disponible.");
+  }
+  response.writeHead(200, {
+    ...responseHeaders,
+    "Content-Type": mime[path.extname(resource)] || "application/octet-stream",
+    "Content-Length": content.length
+  });
+  response.end(method === "HEAD" ? undefined : content);
+}
+
+async function readName(request) {
+  if (request.headers["content-type"]?.split(";")[0].trim() !== "application/json") {
+    request.resume();
+    throw new RoomError(415, "unsupported_type", "Envía datos en formato JSON.");
+  }
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of request) {
+    size += chunk.length;
+    if (size <= 2048) {
+      chunks.push(chunk);
+    }
+  }
+  if (size > 2048) {
+    throw new RoomError(413, "too_large", "Solicitud demasiado grande.");
+  }
+  let body;
+  try {
+    body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  } catch {
+    throw new RoomError(400, "invalid_request", "Solicitud no válida.");
+  }
+  if (!body || typeof body !== "object" || Object.keys(body).length !== 1 || !Object.hasOwn(body, "name")) {
+    throw new RoomError(400, "invalid_request", "Envía únicamente un nombre para entrar a la sala.");
+  }
+  return body.name;
+}
+
+function createPrototypeServer({ basePath = "" } = {}) {
+  basePath = basePath.replace(/\/$/, "");
+  if (basePath && !/^\/[a-zA-Z0-9/_-]+$/.test(basePath)) {
+    throw new Error("Invalid base path");
+  }
+  const rooms = new Rooms();
+  const server = http.createServer(async (request, response) => {
+    try {
+      const host = request.headers.host?.toLowerCase();
+      const port = server.address().port;
+      if (![ `127.0.0.1:${port}`, `localhost:${port}` ].includes(host) ||
+          (request.headers.origin && request.headers.origin !== `http://${host}`)) {
+        request.resume();
+        throw new RoomError(403, "local_only", "El prototipo solo acepta conexiones locales del mismo origen.");
+      }
+      const url = new URL(request.url, "http://localhost");
+      if (basePath && !url.pathname.startsWith(basePath + "/")) {
+        throw new RoomError(404, "not_found", "Ruta no disponible.");
+      }
+      const pathname = url.pathname.slice(basePath.length);
+      const join = pathname.match(/^\/api\/carrera\/invitations\/([^/]+)\/join$/);
+      if (request.method === "POST" && (pathname === "/api/carrera/rooms" || join)) {
+        const name = await readName(request);
+        json(response, 201, join ? rooms.join(join[1], name) : rooms.create(name));
+      } else if (request.method === "GET" && pathname === "/api/carrera/room") {
+        const token = request.headers.authorization?.replace(/^Bearer /, "");
+        json(response, 200, rooms.snapshot(token));
+      } else if (["GET", "HEAD"].includes(request.method) && !pathname.startsWith("/api/")) {
+        if (pathname === "/planning") {
+          response.writeHead(308, { Location: `${basePath}/planning/${url.search}` });
+          response.end();
+        } else {
+          await staticFile(response, pathname, request.method);
+        }
+      } else {
+        request.resume();
+        json(response, 404, { code: "not_found", message: "Ruta no disponible." });
+      }
+    } catch (error) {
+      if (error instanceof RoomError) {
+        json(response, error.status, { code: error.code, message: error.message });
+      } else {
+        json(response, 500, { code: "unavailable", message: "La sala no está disponible en este momento." });
+      }
+    }
+  });
+  server.requestTimeout = 5000;
+  server.headersTimeout = 5000;
+  return server;
+}
+
+module.exports = { createPrototypeServer };
+
+if (require.main === module) {
+  const server = createPrototypeServer({ basePath: process.env.BASE_PATH || "" });
+  const port = Number(process.env.PORT || 3000);
+  server.listen(port, "127.0.0.1", () => {
+    process.stdout.write(`Prototipo local: http://127.0.0.1:${server.address().port}${process.env.BASE_PATH || ""}/\n`);
+  });
+}
