@@ -169,6 +169,9 @@ export class D1Rooms {
     const byInvitation = kind === "invitation" || kind === "trialGuest";
     const lookup = ROOM_LOOKUP[kind];
     const values = kind === "seat" ? [hash, hash] : [hash];
+    // Recheck the admission window on the write that spends a guest invitation.
+    const admissionGuard = kind === "trialGuest" ? `AND ${lookup}` : "";
+    const admissionValues = kind === "trialGuest" ? values : [];
     for (let i = 0; i < ATTEMPTS; i++) {
       // The binding (without a replica session) reads the primary. The version check
       // serializes this transition with other isolates, including GET heartbeats.
@@ -201,8 +204,8 @@ export class D1Rooms {
       if (updated !== row.state) {
         const write = await this.database.prepare(`
           UPDATE carrera_rooms SET state = ?, host_seat = ?, guest_seat = ?, version = version + 1
-          WHERE id = ? AND version = ? AND ${lookup} AND expires_at > ${D1_NOW}
-        `).bind(updated, ...seats(state), row.id, row.version, ...values).run();
+          WHERE id = ? AND version = ? AND expires_at > ${D1_NOW} ${admissionGuard}
+        `).bind(updated, ...seats(state), row.id, row.version, ...admissionValues).run();
         if (write.meta.changes !== 1) {
           continue;
         }
