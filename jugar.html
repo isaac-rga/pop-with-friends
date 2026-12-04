@@ -67,6 +67,7 @@
       window.onload = async () => {
         const frame = window.frameElement;
         const carrera = frame?.hasAttribute("data-carrera-level");
+        document.documentElement.classList.toggle("carrera-game", carrera === true);
         let game;
         try {
           game = new Phaser.Game(640, 400, Phaser.AUTO, "gameContainer", null, false, false);

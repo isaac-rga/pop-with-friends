@@ -56,7 +56,16 @@ footer a { display: inline-block; margin-top: 8px; }
 #race-game { margin-block: 24px; }
 #race-outcome { overflow-wrap: anywhere; }
 #race-clock, #race-mark-time, #race-results strong { color: var(--gold); font-weight: 700; font-variant-numeric: tabular-nums; }
-.race-frame { display: block; width: 100%; aspect-ratio: 8 / 5; border: 1px solid var(--line); }
+.race-frame {
+  display: block;
+  width: 100%;
+  max-width: 160vh;
+  max-width: 160dvh;
+  aspect-ratio: 8 / 5;
+  margin-inline: auto;
+  border: 0;
+  box-shadow: 0 0 0 1px var(--line);
+}
 .race-frame.preloading {
   position: absolute;
   width: 1px;
