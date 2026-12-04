@@ -288,7 +288,7 @@ async function checkGhostFrames(page) {
     nativeFrame: "shadow-150", exactSilhouette: "kid-135r", cropCleared: true, unknownFrameHidden: true }));
 }
 
-async function checkVerticalJump(host, guest) {
+async function checkGhostJumps(host, guest) {
   await Promise.all([settle(host), settle(guest)]);
   await waitForGhost(host, (await readScene(guest)).kid);
   await recordPrinceAndGhost(host);
@@ -321,6 +321,23 @@ async function checkVerticalJump(host, guest) {
   assert.equal(ghostJump.at(-1).pose.length, 4);
   console.log(JSON.stringify({ check: "ghost-vertical-jump", route: new URL(host.url()).pathname,
     croppedFrames: [...new Set(ghostCrops.map(({ pose }) => pose[3]))], returnedToFullShadowFrame: true }));
+
+  await pressUntil(guest, ["ArrowRight", "ArrowUp"], () => {
+    return /^(stand|run)jump$/.test(Phaser.GAMES[0].state.getCurrentState().kid.action);
+  });
+  const drawnJump = await frame(host).waitForFunction(() => window.ghostTraces.ghost.find(({ pose, atlas }) => {
+    if (!pose || atlas !== "shadow") {
+      return false;
+    }
+    const number = Number(pose[3].slice("shadow-".length));
+    return number >= 16 && number <= 44;
+  }));
+  const { pose: drawnPose } = await drawnJump.jsonValue();
+  const jumps = await frame(guest).evaluate(() => window.ghostTraces.prince.filter(({ action }) => /^(stand|run)jump$/.test(action)));
+  const observation = jumps.find(({ pose }) => pose && JSON.stringify(ghostPose(pose)) === JSON.stringify(drawnPose));
+  assert(observation, `Ghost jump ${drawnPose[3]} must come from an observed Prince jump`);
+  console.log(JSON.stringify({ check: "ghost-forward-jump", route: new URL(host.url()).pathname,
+    action: observation.action, drawnFrame: drawnPose[3] }));
   await checkGhostFrames(host);
 }
 
@@ -425,5 +442,5 @@ async function checkRoomsAndStaleGhost(host, guest, guestName, hostName) {
 }
 
 module.exports = {
-  checkGhost, checkRoomsAndStaleGhost, checkVerticalJump, readScene, recordPrinceAndGhost, settle, spawnInRoom, waitForGhost
+  checkGhost, checkGhostJumps, checkRoomsAndStaleGhost, readScene, recordPrinceAndGhost, settle, spawnInRoom, waitForGhost
 };
