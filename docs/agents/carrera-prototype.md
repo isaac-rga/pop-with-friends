@@ -22,7 +22,7 @@ Detener el proceso borra todas las Salas y sus credenciales. `npm start` conserv
 
 ## Separación y decisiones reversibles
 
-- [rooms.cjs](../../prototype/rooms.cjs) contiene el estado y las reglas de asignación de los dos roles, sin dependencias del navegador, HTTP o PrinceJS.
+- [rooms.mjs](../../shared/rooms.mjs) contiene el estado y las reglas de asignación de los dos roles, sin dependencias del navegador, HTTP o PrinceJS.
 - [server.cjs](../../prototype/server.cjs) adapta ese módulo a HTTP y sirve únicamente las entradas del sitio y recursos de juego/interfaz permitidos. No expone el repositorio, documentos locales, configuración ni listado de Salas.
 - [transport.js](../../assets/carrera/transport.js) es el adaptador del navegador; [lobby.js](../../assets/carrera/lobby.js) presenta el estado mediante texto y controles accesibles. Carrera reutiliza el motor mediante una entrada de precarga separada del inicio individual.
 - Se usa memoria del proceso y consulta cada 100 ms para demostrar que dos contextos distintos ven el mismo encuentro. El navegador guarda solo la credencial de recuperación por invitación en localStorage. Los nombres y el estado compartido viven en la memoria del servidor.

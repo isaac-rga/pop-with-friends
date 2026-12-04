@@ -5,6 +5,7 @@ const { chromium } = require("playwright");
 const { createPrototypeServer } = require("../prototype/server.cjs");
 const fs = require("node:fs/promises");
 const path = require("node:path");
+const useSitesWorker = process.argv.includes("--sites-worker");
 
 async function openLink(page, url) {
   if (page.url().split("#")[0] === url.split("#")[0] && page.url() !== url) {
@@ -15,12 +16,16 @@ async function openLink(page, url) {
 }
 
 async function check(browser, basePath) {
-  const server = createPrototypeServer({ basePath });
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const base = `http://127.0.0.1:${server.address().port}${basePath}/`;
-  const hostContext = await browser.newContext();
-  const guestContext = await browser.newContext();
-  const thirdContext = await browser.newContext();
+  const runtime = useSitesWorker ? await require("./support/sites-runtime.cjs").openRuntime() : null;
+  const server = runtime ? null : createPrototypeServer({ basePath });
+  if (server) {
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  }
+  const base = runtime ? runtime.base : `http://127.0.0.1:${server.address().port}${basePath}/`;
+  const roomHeaders = (role) => useSitesWorker ? { extraHTTPHeaders: require("./support/sites-runtime.cjs").identity(role) } : {};
+  const hostContext = await browser.newContext(roomHeaders("host"));
+  const guestContext = await browser.newContext(roomHeaders("guest"));
+  const thirdContext = await browser.newContext(roomHeaders("third"));
   const errors = [];
   try {
     const host = await hostContext.newPage();
@@ -124,7 +129,11 @@ async function check(browser, basePath) {
     await hostContext.close();
     await guestContext.close();
     await thirdContext.close();
-    await new Promise((resolve) => server.close(resolve));
+    if (runtime) {
+      await runtime.close();
+    } else {
+      await new Promise((resolve) => server.close(resolve));
+    }
   }
 }
 
@@ -134,7 +143,9 @@ async function check(browser, basePath) {
   });
   try {
     await check(browser, "");
-    await check(browser, "/pop-with-friends");
+    if (!useSitesWorker) {
+      await check(browser, "/pop-with-friends");
+    }
   } finally {
     await browser.close();
   }

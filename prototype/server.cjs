@@ -3,7 +3,7 @@
 const http = require("node:http");
 const fs = require("node:fs/promises");
 const path = require("node:path");
-const { Rooms, RoomError } = require("./rooms.cjs");
+const { Rooms, RoomError } = require("../shared/rooms.mjs");
 
 const responseHeaders = {
   "Cache-Control": "no-store",
@@ -61,7 +61,7 @@ async function staticFile(response, pathname, method) {
   response.end(method === "HEAD" ? undefined : content);
 }
 
-async function readName(request) {
+async function readFields(request, fields = ["name"]) {
   if (request.headers["content-type"]?.split(";")[0].trim() !== "application/json") {
     request.resume();
     throw new RoomError(415, "unsupported_type", "Envía datos en formato JSON.");
@@ -83,10 +83,10 @@ async function readName(request) {
   } catch {
     throw new RoomError(400, "invalid_request", "Solicitud no válida.");
   }
-  if (!body || typeof body !== "object" || Object.keys(body).length !== 1 || !Object.hasOwn(body, "name")) {
+  if (!body || typeof body !== "object" || Object.keys(body).length !== fields.length || !fields.every((field) => Object.hasOwn(body, field))) {
     throw new RoomError(400, "invalid_request", "Envía únicamente un nombre para entrar a la sala.");
   }
-  return body.name;
+  return body;
 }
 
 function createPrototypeServer({ basePath = "", now = () => performance.now() } = {}) {
@@ -113,8 +113,14 @@ function createPrototypeServer({ basePath = "", now = () => performance.now() } 
       const invitation = pathname.match(/^\/api\/carrera\/invitations\/([^/]+)\/(join|resume)$/);
       const token = request.headers.authorization?.match(/^Bearer ([A-Za-z0-9_-]+)$/)?.[1];
       if (request.method === "POST" && (pathname === "/api/carrera/rooms" || invitation?.[2] === "join")) {
-        const name = await readName(request);
+        const { name } = await readFields(request);
         json(response, 201, invitation ? rooms.join(invitation[1], name) : rooms.create(name));
+      } else if (request.method === "POST" && pathname === "/api/carrera/join") {
+        const { invitation, name } = await readFields(request, ["invitation", "name"]);
+        json(response, 201, rooms.join(invitation, name));
+      } else if (request.method === "POST" && pathname === "/api/carrera/resume") {
+        const { invitation } = await readFields(request, ["invitation"]);
+        json(response, 200, rooms.resume(invitation, token));
       } else if (request.method === "POST" && invitation?.[2] === "resume") {
         request.resume();
         json(response, 200, rooms.resume(invitation[1], token));

@@ -10,7 +10,7 @@ El [ticket 06](../../.scratch/carrera-sala-privada/issues/06-aceptacion-privada.
 - El acceso al sitio y la pertenencia a la Sala se verifican por separado. La invitación identifica una Sala. La credencial de recuperación y la conexión activa autorizan un asiento concreto. Conservar ese aislamiento, mantener las credenciales fuera de enlaces y registros, y comprobar las reglas de origen y almacenamiento del navegador bajo la ruta real.
 - Medir cuánto tardan red, peticiones y pestañas en reflejar el estado. Verificar que la política de detección de ausencia elegida para el backend preserve la reserva de 60 segundos desde la detección y permita cumplir el umbral de arranque.
 
-Este documento no elige un proveedor ni adapta la configuración de hosting. La prueba necesita que se confirme primero una forma autorizada de servir ese backend compartido.
+La [integración Worker y D1](carrera-sites-runbook.md) prepara el backend compartido para el Site. La prueba privada comienza con el paquete que conserva su identidad y audiencia.
 
 ## Guion para los dos participantes
 

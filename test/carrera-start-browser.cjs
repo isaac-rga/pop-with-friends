@@ -4,6 +4,7 @@ const assert = require("node:assert/strict");
 const { chromium } = require("playwright");
 const { performance } = require("node:perf_hooks");
 const { createPrototypeServer } = require("../prototype/server.cjs");
+const useSitesWorker = process.argv.includes("--sites-worker");
 
 async function enter(page, url, name, button) {
   await page.goto(url);
@@ -13,8 +14,9 @@ async function enter(page, url, name, button) {
 }
 
 async function pair(browser, base, check, configureGuest) {
-  const first = await browser.newContext();
-  const second = await browser.newContext();
+  const roomHeaders = (role) => useSitesWorker ? { extraHTTPHeaders: require("./support/sites-runtime.cjs").identity(role) } : {};
+  const first = await browser.newContext(roomHeaders("host"));
+  const second = await browser.newContext(roomHeaders("guest"));
   try {
     for (const context of [first, second]) {
       await context.addInitScript(() => {
@@ -211,10 +213,13 @@ async function run() {
   });
   try {
     process.stdout.write(JSON.stringify({ chromium: browser.version(), node: process.version }) + "\n");
-    for (const basePath of ["", "/pop-with-friends"]) {
-      const server = createPrototypeServer({ basePath });
-      await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-      const base = `http://127.0.0.1:${server.address().port}${basePath}/`;
+    for (const basePath of useSitesWorker ? [""] : ["", "/pop-with-friends"]) {
+      const runtime = useSitesWorker ? await require("./support/sites-runtime.cjs").openRuntime() : null;
+      const server = runtime ? null : createPrototypeServer({ basePath });
+      if (server) {
+        await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+      }
+      const base = runtime ? runtime.base : `http://127.0.0.1:${server.address().port}${basePath}/`;
       try {
         for (let trial = 1; trial <= trials; trial++) {
           let release;
@@ -252,7 +257,11 @@ async function run() {
           bothRolesHeartbeatExpiryAndRecovery: true, rivalDisconnectedAndSoloContinues: true
         }) + "\n");
       } finally {
-        await new Promise((resolve) => server.close(resolve));
+        if (runtime) {
+          await runtime.close();
+        } else {
+          await new Promise((resolve) => server.close(resolve));
+        }
       }
     }
   } finally {

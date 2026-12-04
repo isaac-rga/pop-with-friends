@@ -9,7 +9,7 @@ La [especificación](spec.md) conserva el diseño completo del corte de Sala y a
 | [03](issues/03-arranque-comun.md) | Cuenta común de 3 segundos, un arranque y medición ≤500 ms | 02 | Resuelto en local |
 | [04](issues/04-recuperacion-previa.md) | Reserva previa de 60 segundos y cancelación de la cuenta | 03 | Resuelto en local |
 | [05](issues/05-desconexion-en-partida.md) | Continuar tras desconexión, sin recuperar ni repetir la partida | 03 | Resuelto en local |
-| [06](issues/06-aceptacion-privada.md) | Aceptación del corte completo con dos usuarios autorizados en el sitio privado | 04, 05 | Pendiente de backend compartido y prueba privada |
+| [06](issues/06-aceptacion-privada.md) | Aceptación del corte completo con dos usuarios autorizados en el sitio privado | 04, 05 | Integración D1 preparada, aceptación privada pendiente |
 
 El [guion de aceptación privada](../../docs/agents/carrera-private-acceptance.md) define las pruebas que quedan por ejecutar fuera de loopback.
 

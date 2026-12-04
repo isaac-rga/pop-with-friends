@@ -32,7 +32,7 @@ export function createRoomClient() {
       keepalive,
       signal: keepalive ? undefined : AbortSignal.timeout(1200),
       cache: "no-store",
-      credentials: "omit",
+      credentials: "same-origin",
       redirect: "error",
       headers: {
         ...(body ? { "Content-Type": "application/json" } : {}),
@@ -69,13 +69,13 @@ export function createRoomClient() {
       return connect(result.invitation, result);
     },
     async join(invitation, name) {
-      const result = await request(`invitations/${encodeURIComponent(invitation)}/join`, { method: "POST", body: { name } });
+      const result = await request("join", { method: "POST", body: { invitation, name } });
       return connect(invitation, result);
     },
     async resume(invitation) {
       try {
-        const result = await request(`invitations/${encodeURIComponent(invitation)}/resume`, {
-          method: "POST", token: recoveryToken(invitation)
+        const result = await request("resume", {
+          method: "POST", body: { invitation }, token: recoveryToken(invitation)
         });
         return connect(invitation, result);
       } catch (error) {

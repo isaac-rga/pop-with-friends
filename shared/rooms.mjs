@@ -1,8 +1,4 @@
-"use strict";
-
-const { randomBytes } = require("node:crypto");
-
-class RoomError extends Error {
+export class RoomError extends Error {
   constructor(status, code, message) {
     super(message);
     this.status = status;
@@ -21,17 +17,29 @@ const COUNTDOWN_MS = 3000;
 const AVAILABILITY_MS = 1500;
 const RESERVATION_MS = 60000;
 
-// Process memory only. No browser, HTTP, game engine or provider dependency.
-class Rooms {
-  constructor(now) {
+// Shared room transitions. The caller owns persistence and the clock.
+export class Rooms {
+  constructor(now, token = randomToken) {
     this.now = now;
+    this.token = token;
     this.invitations = new Map();
     this.seats = new Map();
   }
 
+  restore(invitation, room) {
+    this.invitations.set(invitation, room);
+    for (const member of room.members) {
+      this.seats.set(member.memberToken, { room, member });
+    }
+  }
+
+  state(invitation) {
+    return this.invitations.get(invitation);
+  }
+
   create(name) {
     name = displayName(name);
-    const invitation = randomBytes(24).toString("base64url");
+    const invitation = this.token(24);
     const room = { members: [], deadline: null, started: false, cancelled: false, revision: 0, closed: false };
     this.invitations.set(invitation, room);
     return { invitation, ...this.addSeat(room, "host", name) };
@@ -63,14 +71,14 @@ class Rooms {
   }
 
   addSeat(room, role, name) {
-    const member = { role, name, resumeToken: randomBytes(32).toString("base64url"), loaded: false, ready: false };
+    const member = { role, name, resumeToken: this.token(32), loaded: false, ready: false };
     room.members.push(member);
     return this.connect(room, member, this.now());
   }
 
   connect(room, member, now) {
     this.seats.delete(member.memberToken);
-    member.memberToken = randomBytes(32).toString("base64url");
+    member.memberToken = this.token(32);
     member.connected = true;
     member.availableUntil = now + AVAILABILITY_MS;
     member.reservedUntil = null;
@@ -205,4 +213,7 @@ class Rooms {
   }
 }
 
-module.exports = { Rooms, RoomError };
+export function randomToken(size) {
+  const bytes = crypto.getRandomValues(new Uint8Array(size));
+  return btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+}

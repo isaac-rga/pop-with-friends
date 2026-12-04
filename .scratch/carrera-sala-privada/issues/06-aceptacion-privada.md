@@ -14,4 +14,4 @@
 
 ## Comments
 
-Pendiente de una ruta privada que pueda alcanzar el backend compartido y de la prueba con dos usuarios ya autorizados. El [guion de aceptación y requisitos de backend](../../../docs/agents/carrera-private-acceptance.md) describe la coordinación, medición y trazabilidad requeridas.
+El Worker ESM, el almacenamiento compartido D1 y la migración están preparados para la prueba del Site. La rama incluye pruebas con dos Workers en workerd y el [procedimiento de empaquetado privado](../../../docs/agents/carrera-sites-runbook.md). Queda pendiente verificar el paquete con la identidad del Site existente, desplegarlo mediante el flujo privado cuando se autorice y ejecutar la aceptación con dos usuarios. El prototipo Node y las pruebas con identidades locales no cierran este ticket.
