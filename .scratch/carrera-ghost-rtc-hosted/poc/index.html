@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="es">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Señalización manual del Ghost</title>
+  <main>
+    <h1>Señalización manual del Ghost</h1>
+    <p>Prueba local con datos sintéticos. Usa dos ventanas aisladas y transfiere cada texto a mano.</p>
+    <p>
+      <label for="role">Asiento simulado</label>
+      <select id="role">
+        <option value="host">Anfitrión</option>
+        <option value="guest">Invitado</option>
+      </select>
+      <button type="button" id="start">Abrir intento simulado</button>
+      <button type="button" id="cancel" disabled>Retirar consentimiento</button>
+    </p>
+    <p id="status" role="status">HTTPS de respaldo (simulado)</p>
+    <p id="comparison" hidden>
+      <span id="fingerprint"></span>
+      <label for="observed">Huella leída por el rival</label>
+      <input id="observed" autocomplete="off" spellcheck="false" maxlength="32">
+      <button type="button" id="confirm">Confirmar huella</button>
+    </p>
+    <p>
+      <label for="output">Texto saliente</label><br>
+      <textarea id="output" rows="3" cols="32" readonly></textarea><br>
+      <button type="button" id="clear">Borrar texto saliente</button>
+    </p>
+    <p>
+      <label for="input">Texto recibido</label><br>
+      <textarea id="input" rows="3" cols="32" autocomplete="off" spellcheck="false" maxlength="12288"></textarea><br>
+      <button type="button" id="receive" disabled>Aceptar texto recibido</button>
+      <button type="button" id="send" disabled>Cifrar y mostrar descripción sintética</button>
+    </p>
+  </main>
+  <script type="module" src="./page.mjs"></script>
+</html>
