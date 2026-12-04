@@ -18,6 +18,34 @@ function cacheGhostSilhouette(cache) {
   cache.updateFrameData(GHOST_SILHOUETTE, cache.getFrameData("kid"));
 }
 
+function isCompleteLevelOne(map) {
+  const { width, height } = map?.size ?? {};
+  if (map?.number !== 1 || !Number.isSafeInteger(width) || width < 1 ||
+      !Number.isSafeInteger(height) || height < 1 || !Array.isArray(map.room) || map.room.length !== width * height ||
+      ![PrinceJS.Level.TYPE_DUNGEON, PrinceJS.Level.TYPE_PALACE].includes(map.type) ||
+      !Array.isArray(map.guards) || !Array.isArray(map.events)) {
+    return false;
+  }
+
+  const positionsPerRoom = 30; // LevelBuilder reads three rows of ten tiles.
+  const roomIds = new Set();
+  for (const room of map.room) {
+    if (room?.id === -1) {
+      continue;
+    }
+    if (!Number.isInteger(room?.id) || room.id < 1 || roomIds.has(room.id) ||
+        !Array.isArray(room.tile) || room.tile.length !== positionsPerRoom ||
+        !room.tile.every((tile) => Number.isInteger(tile?.element) && Number.isInteger(tile.modifier))) {
+      return false;
+    }
+    roomIds.add(room.id);
+  }
+
+  const hasSpawn = (actor) => roomIds.has(actor?.room) && Number.isInteger(actor.location) &&
+    actor.location >= 0 && actor.location < positionsPerRoom && (actor.direction === -1 || actor.direction === 1);
+  return hasSpawn(map.prince) && map.guards.every(hasSpawn);
+}
+
 // This adapter runs only inside the local Carrera frame. The individual entry keeps its states.
 export function registerRaceGame(game, frame) {
   const emit = (name, detail) => frame.dispatchEvent(new CustomEvent(name, { detail }));
@@ -48,9 +76,7 @@ export function registerRaceGame(game, frame) {
     if (failed) {
       return;
     }
-    const map = this.game.cache.getJSON("level");
-    if (map?.number !== 1 || !Array.isArray(map.room) || map.room.length === 0 ||
-        !map.room.every((room) => Number.isInteger(room?.id))) {
+    if (!isCompleteLevelOne(this.game.cache.getJSON("level"))) {
       emit("carrera:failed", "map");
       return;
     }

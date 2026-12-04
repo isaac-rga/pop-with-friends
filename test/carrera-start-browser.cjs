@@ -1231,6 +1231,9 @@ async function run() {
           await checkHostPreloadFailure(browser, base, "**/assets/maps/level1.json",
             { json: { number: 1, room: [] } },
             "No se pudo cargar el nivel 1. Falló la carga del mapa.");
+          await checkHostPreloadFailure(browser, base, "**/assets/maps/level1.json",
+            { json: { number: 1, room: [{ id: 1 }] } },
+            "No se pudo cargar el nivel 1. Falló la carga del mapa.");
           await checkSlowHostPreload(browser, base);
           const map = "**/assets/maps/level1.json";
           await pair(browser, base, async (host, guest, invitation) => {
