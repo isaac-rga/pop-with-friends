@@ -1,18 +1,21 @@
 import { GHOST_FRESH_MS } from "./race-time.mjs";
 import { createGhostCapture } from "./ghost-capture.mjs";
+import { createDirectGhost } from "./ghost-direct.mjs";
+import { validGhostSample } from "./ghost-sample.mjs";
 import { createGhostTimeline } from "./ghost-timeline.mjs";
 
 // PrinceJS updates at 80 ms. Exchange only the newest observation, even after a request stalls.
 const EXCHANGE_MS = 80;
 const UNCHANGED_POSE_MS = 320;
 
-export function createGhostExchange(frame, request, indicator, onIntermittent) {
+export function createGhostExchange(frame, request, indicator, onIntermittent, trial) {
   let raceId;
   let rival;
   let localRoom;
   let localPresence;
   let capture;
-  let lastSent;
+  let lastHttpsSent;
+  let lastDirectSent;
   let latestRoomStart = Infinity;
   let earliestRoomStart = -Infinity;
   let pendingLocalCut;
@@ -22,7 +25,29 @@ export function createGhostExchange(frame, request, indicator, onIntermittent) {
   let expiryTimer;
   let displayedPose;
   let timeline;
+  let hasArt;
   let stopped = false;
+  let transport;
+  const direct = trial ? createDirectGhost({
+    role: trial.role,
+    request: trial.request,
+    onConnecting: () => showTransport("connecting"),
+    onSample: acceptDirect,
+    onFallback() {
+      timeline.fallbackToHttps();
+      remoteSample = undefined;
+      lastHttpsSent = undefined;
+      render();
+      showTransport("fallback");
+    }
+  }) : null;
+
+  function showTransport(next) {
+    if (trial && next !== transport) {
+      transport = next;
+      trial.onTransport(next);
+    }
+  }
 
   function render() {
     const fresh = !stopped && performance.now() < expiresAt;
@@ -65,6 +90,38 @@ export function createGhostExchange(frame, request, indicator, onIntermittent) {
     expire();
   }
 
+  function acceptDirect(sample) {
+    const receivedAt = performance.now();
+    if (stopped || !validGhostSample(sample) || (sample.pose && !hasArt?.(sample.pose)) ||
+        !Number.isFinite(earliestRoomStart) || sample.observedMs > receivedAt - earliestRoomStart) {
+      return undefined;
+    }
+    const freshUntil = earliestRoomStart + sample.observedMs + GHOST_FRESH_MS;
+    if (!timeline.accept(raceId, sample, receivedAt, freshUntil, "direct")) {
+      return undefined;
+    }
+    remoteSample = sample;
+    expireAt(freshUntil);
+    render();
+    return freshUntil;
+  }
+
+  function nextSample(lastSent, now) {
+    const sample = capture.sample(latestRoomStart);
+    if (!sample || sample.sequence === lastSent?.sequence) {
+      return undefined;
+    }
+    const appearance = JSON.stringify([sample.life, sample.pose]);
+    if (appearance !== lastSent?.appearance || now - lastSent.at >= UNCHANGED_POSE_MS) {
+      return { sample, sent: { at: now, sequence: sample.sequence, appearance } };
+    }
+    return undefined;
+  }
+
+  frame.addEventListener("carrera:loaded", ({ detail }) => {
+    hasArt = detail;
+  }, { once: true });
+
   frame.addEventListener("carrera:pose", ({ detail: { room, life, pose } }) => {
     if (stopped || !raceId) {
       return;
@@ -85,22 +142,22 @@ export function createGhostExchange(frame, request, indicator, onIntermittent) {
       localRoom = room;
       render();
     }
+    if (direct?.sending) {
+      const outgoing = nextSample(lastDirectSent, capturedAt);
+      if (outgoing && direct.send(outgoing.sample)) {
+        lastDirectSent = outgoing.sent;
+      }
+    }
   });
 
   async function exchange() {
     const sentAt = performance.now();
-    let sample = null;
-    const observation = capture.sample(latestRoomStart);
-    if (observation && observation.sequence !== lastSent?.sequence) {
-      const { sequence, life, pose } = observation;
-      const appearance = JSON.stringify([life, pose]);
-      if (appearance !== lastSent?.appearance || sentAt - lastSent.at >= UNCHANGED_POSE_MS) {
-        sample = observation;
-        lastSent = { at: sentAt, sequence, appearance };
-      }
+    const outgoing = direct?.sending ? undefined : nextSample(lastHttpsSent, sentAt);
+    if (outgoing) {
+      lastHttpsSent = outgoing.sent;
     }
     try {
-      const reply = await request(raceId, sample);
+      const reply = await request(raceId, outgoing?.sample ?? null);
       const candidate = reply.sample;
       if (!stopped && reply.raceId === raceId && Number.isFinite(reply.elapsedMs) && reply.elapsedMs >= 0) {
         const receivedAt = performance.now();
@@ -140,6 +197,9 @@ export function createGhostExchange(frame, request, indicator, onIntermittent) {
   }
 
   return {
+    allowDirect(accepted) {
+      direct?.allow(accepted);
+    },
     watch(id, player, interpolate) {
       if (stopped) {
         return;
@@ -155,17 +215,24 @@ export function createGhostExchange(frame, request, indicator, onIntermittent) {
           frame.dispatchEvent(new CustomEvent("carrera:ghost-sampler", {
             detail: (canTraverse) => {
               const now = performance.now();
-              return !stopped && localPresence?.alive
+              const pose = !stopped && localPresence?.alive
                 ? timeline.poseAt(now - latestRoomStart, now, localRoom, canTraverse) : null;
+              if (pose && timeline.usingDirect) {
+                showTransport("direct");
+              }
+              return pose;
             }
           }));
         }
         expireAt(performance.now() + GHOST_FRESH_MS);
         exchange();
+        direct?.watch(id);
       }
     },
     stop() {
       stopped = true;
+      direct?.stop();
+      showTransport(null);
       window.clearTimeout(exchangeTimer);
       window.clearTimeout(expiryTimer);
       render();

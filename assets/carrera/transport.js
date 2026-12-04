@@ -101,6 +101,9 @@ export function createRoomClient() {
     exchangeGhost(raceId, sample) {
       return request("room/ghost", { method: "POST", body: { raceId, sample } });
     },
+    signalGhost(action, body, { keepalive } = {}) {
+      return request(`room/direct/${action}`, { method: "POST", body, keepalive });
+    },
     result() {
       return request("room/result");
     }

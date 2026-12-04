@@ -32,6 +32,18 @@ Detener el proceso borra todas las Salas y sus credenciales. `npm start` conserv
 
 Estas decisiones sirven para una prueba local reversible, no fijan proveedor ni protocolo de producción. No son una decisión de infraestructura de Sites. La privacidad del hosting no sustituye el control de pertenencia de los asientos.
 
+## Probar el Ghost directo en la misma máquina
+
+```sh
+CARRERA_GHOST_TEST_ROOM=1 npm run prototype
+```
+
+Abre `http://127.0.0.1:3000/` y pulsa **Entrar a Carrera**. Crea la primera Sala del proceso y abre su invitación en otro navegador o contexto aislado de la misma máquina. Cada asiento inicia con **HTTPS**. Para la comparación, corre primero con la casilla sin marcar. Reinicia el proceso, crea otra primera Sala y repite con **Acepto WebRTC directo para las poses del Ghost** marcado en ambos asientos. Espera a ver **WebRTC directo** en ambos para confirmar que cada Ghost dibujó una pose de ese canal. Si se corta el canal, los dos asientos deben recuperar las poses con **HTTPS de respaldo** y conservar su Cronómetro. Desmarcar la casilla permite comprobar la retirada del consentimiento.
+
+El buzón local en memoria acepta una oferta del anfitrión y una respuesta del invitado con candidatos incluidos. El JSON de cada descripción admite hasta 8 KiB y el SDP hasta 6 KiB. La negociación vence a los 8 s y cada descripción pendiente a los 4 s. El buzón borra la descripción al confirmarla y descarta mensajes pendientes al cerrar, retirar consentimiento o vencer. El canal solo usa candidatos anfitrión y los eventos de confirmación y expiración no renuevan el latido de Sala.
+
+Esta ejecución usa HTTP de mismo origen en loopback. Para ensayar entre dos redes hacen falta un origen HTTPS compartido autorizado y un mecanismo de señalización efímero con retención verificada. D1 conserva copias y la memoria del Worker no comparte el buzón entre instancias. El [guion de aceptación](../../.scratch/carrera-ghost-rtc/spec.md#entorno-y-aceptación) describe qué registrar en la partida de Isaac y Coco.
+
 ## Contrato del corte
 
 Rutas relativas al prefijo configurado, sin CORS:

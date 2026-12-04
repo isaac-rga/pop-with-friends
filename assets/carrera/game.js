@@ -23,7 +23,8 @@ export function registerRaceGame(game, frame) {
   };
   preloader.update = function () {};
   preloader.create = function () {
-    if (failed || this.game.cache.getJSON("level")?.number !== 1) {
+    const map = this.game.cache.getJSON("level");
+    if (failed || map?.number !== 1) {
       emit("carrera:failed");
       return;
     }
@@ -31,7 +32,8 @@ export function registerRaceGame(game, frame) {
       this.game.sound.context?.resume().catch(() => {});
     }, { once: true });
     frame.addEventListener("carrera:start", () => this.state.start("Game"), { once: true });
-    emit("carrera:loaded");
+    const rooms = new Set(map.room.map(({ id }) => id));
+    emit("carrera:loaded", ({ room, frame }) => rooms.has(room) && Boolean(game.cache.getFrameByName("kid", frame)));
   };
 
   const level = new PrinceJS.Game(game);

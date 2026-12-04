@@ -61,10 +61,13 @@ test("enabling the local trial designates only the first Sala for both seats", a
   const designated = await create("Primera Sala");
   const ordinary = await create("Segunda Sala");
   assert.equal(designated.room.interpolateGhost, true);
+  assert.equal(designated.room.directGhost, true);
   assert.equal(ordinary.room.interpolateGhost, undefined);
+  assert.equal(ordinary.room.directGhost, undefined);
 
   for (const host of [designated, ordinary]) {
     const guest = await (await post(base + "/invitations/" + host.invitation + "/join", { name: "Invitado" })).json();
+    assert.equal(guest.room.directGhost, host.room.directGhost);
     for (const seat of [host, guest]) {
       const response = await fetch(base + "/room", { headers: { Authorization: "Bearer " + seat.memberToken } });
       assert.equal((await response.json()).interpolateGhost, host.room.interpolateGhost);
@@ -172,12 +175,13 @@ async function racePair(t, options) {
   const guest = await (await post(base + "/invitations/" + host.invitation + "/join", { name: "Invitado" })).json();
   function member(token) {
     return async (action, revision = 0, body) => {
-      const response = await fetch(base + "/room" + (action ? "/" + action + "?revision=" + revision : ""), {
+      const route = action ? "/" + action : "";
+      const response = await fetch(base + "/room" + route + (action === "ready" ? "?revision=" + revision : ""), {
         method: action && action !== "result" ? "POST" : "GET",
         headers: { Authorization: "Bearer " + token, ...(body ? { "Content-Type": "application/json" } : {}) },
         ...(body ? { body: JSON.stringify(body) } : {})
       });
-      return { status: response.status, body: await response.json() };
+      return { status: response.status, body: await response.json(), cache: response.headers.get("cache-control") };
     };
   }
   return {
@@ -219,6 +223,129 @@ async function startRace({ host, guest, advance }) {
   }
   assert.equal((await host()).body.phase, "started");
 }
+
+test("only the two current seats of the test Sala can consent to direct Ghost", async (t) => {
+  const ordinary = await racePair(t);
+  let revision = 0;
+  const consent = (seat, accepted = true) => seat("direct/consent", 0, { accepted, revision: ++revision });
+  assert.equal((await consent(ordinary.host)).status, 404);
+
+  const pair = await racePair(t, { ghostTestRoom: true });
+  const { host, guest, member, resume, advance } = pair;
+  assert.equal((await consent(member())).status, 401);
+  assert.equal((await consent(host, "yes")).status, 400);
+  assert.equal((await consent(host)).status, 200);
+  assert.equal((await consent(guest)).status, 200);
+  await guest("unavailable");
+  const recovered = await resume("guest");
+  const currentGuest = member(recovered.body.memberToken);
+  assert.equal((await consent(guest)).status, 401);
+  await startRace({ host, guest: currentGuest, advance });
+  const { raceId } = (await host()).body;
+  const poll = () => host("direct/poll", 0, { raceId, attemptId: null });
+  assert.deepEqual((await poll()).body, {});
+  assert.equal((await consent(currentGuest, false)).status, 200);
+  assert.equal((await currentGuest("direct/consent", 0, { accepted: true, revision: 1 })).status, 409);
+  assert.deepEqual((await poll()).body, {});
+  assert.equal((await consent(currentGuest)).status, 200);
+  assert.match((await poll()).body.attemptId, /^[A-Za-z0-9_-]{22}$/);
+});
+
+const dataSdp = [
+  "v=0", "o=- 1 1 IN IP4 127.0.0.1", "s=-", "t=0 0",
+  "m=application 9 UDP/DTLS/SCTP webrtc-datachannel", "a=sctp-port:5000"
+].join("\r\n") + "\r\n";
+
+async function directPair(t) {
+  const pair = await racePair(t, { ghostTestRoom: true });
+  const { host, guest } = pair;
+  let revision = 0;
+  const consent = (seat, accepted = true) => seat("direct/consent", 0, { accepted, revision: ++revision });
+  await consent(host);
+  await consent(guest);
+  await startRace(pair);
+  const { raceId } = (await host()).body;
+  const { attemptId } = (await host("direct/poll", 0, { raceId, attemptId: null })).body;
+  assert.ok(attemptId);
+  const signal = (seat, action, fields) => seat("direct/" + action, 0, { raceId, attemptId, ...fields });
+  return { ...pair, consent, signal };
+}
+
+test("the authenticated signaling mailbox only delivers a data-only offer and answer to their recipients", async (t) => {
+  const { host, guest, signal, member } = await directPair(t);
+  assert.equal((await signal(host, "offer", { raceId: "past-race", sdp: dataSdp })).status, 409);
+  assert.equal((await signal(host, "offer", { attemptId: null, sdp: dataSdp })).status, 409);
+  assert.equal((await signal(host, "offer", { attemptId: "past-attempt", sdp: dataSdp })).status, 409);
+  assert.equal((await signal(guest, "offer", { sdp: dataSdp })).status, 409);
+  assert.equal((await signal(guest, "answer", { sdp: dataSdp })).status, 409);
+  assert.equal((await signal(host, "offer", { sdp: dataSdp + "m=audio 9 UDP/TLS/RTP/SAVPF 111\r\n" })).status, 400);
+  assert.equal((await signal(host, "offer", { sdp: dataSdp + "a=candidate:1 1 udp 1 192.0.2.1 10 typ relay\r\n" })).status, 400);
+  assert.equal((await signal(host, "offer", { sdp: "x".repeat(8192) })).status, 413);
+  const offer = dataSdp + "a=candidate:1 1 udp 1 last-octet.local 10 typ host\r\n" + "i=" + "x".repeat(2100) + "\r\n";
+  assert.equal((await signal(host, "offer", { sdp: offer })).status, 200);
+  assert.equal((await signal(host, "offer", { sdp: offer })).status, 409);
+  assert.equal((await signal(host, "poll")).body.description, undefined);
+  assert.equal((await signal(guest, "poll", { attemptId: null })).body.description, undefined);
+  assert.equal((await signal(member(), "poll")).status, 401);
+  const delivery = await signal(guest, "poll");
+  assert.equal(delivery.cache, "no-store");
+  assert.deepEqual(delivery.body.description, { type: "offer", sdp: offer });
+  assert.deepEqual((await signal(guest, "poll")).body.description, delivery.body.description);
+  assert.equal((await signal(guest, "ack")).status, 200);
+  assert.equal((await signal(guest, "poll")).body.description, undefined);
+  assert.equal((await signal(guest, "answer", { sdp: dataSdp })).status, 200);
+  assert.deepEqual((await signal(host, "poll")).body.description, { type: "answer", sdp: dataSdp });
+  assert.equal((await signal(host, "ack")).status, 200);
+  assert.equal((await signal(host, "poll")).body.description, undefined);
+});
+
+test("revocation discards pending descriptions and prevents retry in the same Carrera", async (t) => {
+  const { host, guest, consent, signal } = await directPair(t);
+  assert.equal((await signal(host, "offer", { sdp: dataSdp })).status, 200);
+  await consent(guest, false);
+  assert.deepEqual((await signal(guest, "poll")).body, { closed: true });
+  assert.deepEqual((await signal(host, "poll")).body, { closed: true });
+  await consent(guest);
+  assert.deepEqual((await signal(host, "poll", { attemptId: null })).body, { closed: true });
+  assert.equal((await host()).body.result.outcome, "pending");
+});
+
+test("the offer expires independently of the race and closing clears the remote mailbox", async (t) => {
+  const first = await directPair(t);
+  assert.equal((await first.signal(first.host, "offer", { sdp: dataSdp })).status, 200);
+  first.advance(3999);
+  assert.equal((await first.signal(first.guest, "poll")).body.description.type, "offer");
+  first.advance(1);
+  assert.deepEqual((await first.signal(first.guest, "poll")).body, { closed: true });
+  assert.equal((await first.host()).body.result.outcome, "pending");
+
+  const second = await directPair(t);
+  assert.equal((await second.signal(second.host, "offer", { sdp: dataSdp })).status, 200);
+  assert.deepEqual((await second.signal(second.host, "close")).body, { closed: true });
+  assert.deepEqual((await second.signal(second.guest, "poll")).body, { closed: true });
+
+  const third = await directPair(t);
+  third.advance(7999);
+  assert.equal((await third.signal(third.host, "poll")).status, 200);
+  third.advance(1);
+  assert.deepEqual((await third.signal(third.host, "poll")).body, { closed: true });
+});
+
+test("the mailbox rate limit allows revocation and signaling never renews availability", async (t) => {
+  const { host, guest, consent, signal, advance } = await directPair(t);
+  const burst = await Promise.all(Array.from({ length: 25 }, () => signal(guest, "poll")));
+  assert(burst.some((attempt) => attempt.status === 429));
+  assert.equal((await consent(guest, false)).status, 200);
+  assert.deepEqual((await signal(host, "poll")).body, { closed: true });
+  for (let second = 1; second < 15; second++) {
+    advance(1000);
+    assert.equal((await signal(guest, "poll")).status, 200);
+    await host();
+  }
+  advance(1000);
+  assert.equal((await signal(guest, "poll")).status, 410);
+  assert.equal((await host()).body.result.members.find(({ role }) => role === "guest").outcome, "unfinished");
+});
 
 test("only the racing seats exchange the rival's observed pose while it is fresh", async (t) => {
   const pair = await racePair(t);

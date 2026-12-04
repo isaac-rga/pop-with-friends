@@ -145,7 +145,7 @@ export class Rooms {
     return this.connect(room, member, now);
   }
 
-  snapshot(memberToken, action, { revision, markMs, raceId, sample } = {}) {
+  authorize(memberToken) {
     const seat = this.seats.get(memberToken);
     if (!seat) {
       throw new RoomError(401, "not_a_member", "No tienes un asiento en esta sala.");
@@ -159,6 +159,11 @@ export class Rooms {
     if (!room.members.includes(member)) {
       throw new RoomError(401, "not_a_member", "La reserva de tu asiento venció.");
     }
+    return { room, member, now };
+  }
+
+  snapshot(memberToken, action, { revision, markMs, raceId, sample } = {}) {
+    const { room, member, now } = this.authorize(memberToken);
     if (action === "ghost") {
       return this.exchangeGhost(room, member, now, raceId, sample);
     }

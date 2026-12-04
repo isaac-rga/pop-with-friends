@@ -16,12 +16,14 @@ function continuous(previous, next) {
 }
 
 export function createGhostTimeline(raceId) {
-  let latest;
+  let previousSample;
+  let transport = "https";
+  let directClosed = false;
   const samples = [];
   let drawnAt = -Infinity;
   let resumeAfter = -Infinity;
 
-  function showLatest() {
+  function showLatest(latest = samples.at(-1)) {
     samples.length = 0;
     if (latest) {
       samples.push(latest);
@@ -30,30 +32,44 @@ export function createGhostTimeline(raceId) {
   }
 
   return {
+    get usingDirect() {
+      return transport === "direct";
+    },
     // The adapter authenticates the race and verifies room and frame against the loaded art.
-    accept(id, sample, receivedAt, expiresAt) {
-      if (id !== raceId || !validGhostSample(sample) ||
+    accept(id, sample, receivedAt, expiresAt, source = "https") {
+      if ((source === "direct" ? directClosed : transport === "direct") ||
+        id !== raceId || !validGhostSample(sample) ||
         !Number.isFinite(expiresAt) || expiresAt <= receivedAt ||
-        !advancesGhostSample(latest, sample)) {
+        !advancesGhostSample(previousSample, sample)) {
         return false;
       }
-      const continues = latest?.expiresAt > receivedAt && latest.observedMs > resumeAfter && continuous(latest, sample);
-      latest = { ...sample, expiresAt };
+      const latest = samples.at(-1);
+      const continues = source === transport && latest?.expiresAt > receivedAt &&
+        latest.observedMs > resumeAfter && continuous(latest, sample);
+      transport = source;
+      previousSample = { ...sample, expiresAt };
       if (continues) {
-        samples.push(latest);
+        samples.push(previousSample);
         if (samples.length > BUFFER_SIZE) {
           samples.shift();
         }
       } else {
-        showLatest();
+        showLatest(previousSample);
       }
       return true;
     },
+    fallbackToHttps() {
+      directClosed = true;
+      transport = "https";
+      samples.length = 0;
+      showLatest();
+    },
     resetPath(elapsedMs = -Infinity) {
-      resumeAfter = Math.max(resumeAfter, elapsedMs, latest?.observedMs ?? -Infinity);
+      resumeAfter = Math.max(resumeAfter, elapsedMs, previousSample?.observedMs ?? -Infinity);
       showLatest();
     },
     poseAt(elapsedMs, now, room, canTraverse) {
+      const latest = samples.at(-1);
       if (!latest?.pose || now >= latest.expiresAt || latest.pose.room !== room) {
         return null;
       }

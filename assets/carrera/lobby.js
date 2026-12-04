@@ -5,6 +5,10 @@ import { RACE_LIMIT_MS, RACE_SIGNAL_MS, formatRaceTime, roundMarkToTenths } from
 const client = createRoomClient();
 const element = (id) => document.getElementById(id);
 const roleNames = { host: "Anfitrión", guest: "Invitado" };
+const ghostModes = { https: "HTTPS", connecting: "Conectando por WebRTC", direct: "WebRTC directo", fallback: "HTTPS de respaldo" };
+const directConsent = element("direct-consent");
+let consentConnection = 0;
+let consentRevision = 0;
 let invitation = new URLSearchParams(window.location.hash.slice(1)).get("invitation");
 let lastSnapshot;
 let timer;
@@ -298,6 +302,12 @@ async function refresh() {
         room = await client.result();
       } else if (error.code === "resume_required" && !leaving && !failed && !started && client.canResume(invitation)) {
         pendingReady = null;
+        consentConnection++;
+        consentRevision = 0;
+        directConsent.checked = false;
+        directConsent.disabled = false;
+        element("direct-error").hidden = true;
+        ghost.allowDirect(false);
         room = (await client.resume(invitation)).room;
       } else {
         throw error;
@@ -338,6 +348,7 @@ async function refresh() {
         signal.hidden = false;
       }
     } else if (closed) {
+      ghost.stop();
       element("preparation").textContent = error.message;
       element("new-room").hidden = false;
     } else if (!failed) {
@@ -349,19 +360,30 @@ async function refresh() {
   }
 }
 
-function preloadLevel() {
+function preloadLevel(directGhost) {
   frame = document.createElement("iframe");
   frame.className = "race-frame preloading";
   frame.title = "Nivel 1 de Carrera";
   frame.tabIndex = -1;
   frame.setAttribute("aria-hidden", "true");
   frame.setAttribute("data-carrera-level", "");
+  const trial = directGhost && {
+    role,
+    request: client.signalGhost,
+    onTransport(mode) {
+      element("direct-ghost").hidden = mode === null;
+      if (mode) {
+        element("ghost-transport-mode").textContent = ghostModes[mode];
+      }
+    }
+  };
+  element("direct-ghost").hidden = !trial;
   ghost = createGhostExchange(frame, client.exchangeGhost, element("rival-room"), (intermittent) => {
     if (visualIntermittent !== intermittent) {
       visualIntermittent = intermittent;
       paintRaceSignal();
     }
-  });
+  }, trial);
   const loadingTimeout = window.setTimeout(markFailed, 20000);
   function markFailed() {
     window.clearTimeout(loadingTimeout);
@@ -370,6 +392,7 @@ function preloadLevel() {
     pendingReady = null;
     element("ready").disabled = true;
     element("preparation").textContent = "No se pudo cargar el nivel 1. Crea una sala nueva para volver a intentarlo.";
+    ghost.stop();
     client.leave().catch(() => {});
   }
   frame.addEventListener("carrera:failed", markFailed, { once: true });
@@ -405,6 +428,36 @@ element("ready").addEventListener("click", () => {
   }
 });
 
+directConsent.addEventListener("change", async () => {
+  const accepted = directConsent.checked;
+  const connection = consentConnection;
+  const error = element("direct-error");
+  error.hidden = true;
+  directConsent.disabled = true;
+  if (!accepted) {
+    ghost.allowDirect(false);
+  }
+  try {
+    await client.signalGhost("consent", { accepted, revision: ++consentRevision });
+    if (connection === consentConnection && accepted) {
+      ghost.allowDirect(true);
+    }
+  } catch {
+    if (connection === consentConnection) {
+      directConsent.checked = false;
+      ghost.allowDirect(false);
+      // A reply can be lost after receipt. Ask the server to clear this seat's consent.
+      client.signalGhost("consent", { accepted: false, revision: ++consentRevision }, { keepalive: true }).catch(() => {});
+      error.textContent = "No se pudo confirmar tu elección. Puedes seguir por HTTPS.";
+      error.hidden = false;
+    }
+  } finally {
+    if (connection === consentConnection) {
+      directConsent.disabled = false;
+    }
+  }
+});
+
 function showRoom(result) {
   invitation = result.invitation;
   role = result.role;
@@ -420,7 +473,7 @@ function showRoom(result) {
   element("entry").hidden = true;
   element("room").hidden = false;
   element("room-title").focus();
-  preloadLevel();
+  preloadLevel(result.room.directGhost === true);
   timer = window.setTimeout(refresh, 100);
 }
 

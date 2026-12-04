@@ -4,6 +4,7 @@ const http = require("node:http");
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const { Rooms, RoomError } = require("../shared/rooms.mjs");
+const { createGhostSignaling } = require("./ghost-signaling.cjs");
 
 const responseHeaders = {
   "Cache-Control": "no-store",
@@ -62,7 +63,7 @@ async function staticFile(response, pathname, method) {
   response.end(method === "HEAD" ? undefined : content);
 }
 
-async function readFields(request, fields = ["name"]) {
+async function readFields(request, fields = ["name"], maxBytes = 2048) {
   if (request.headers["content-type"]?.split(";")[0].trim() !== "application/json") {
     request.resume();
     throw new RoomError(415, "unsupported_type", "Envía datos en formato JSON.");
@@ -71,11 +72,11 @@ async function readFields(request, fields = ["name"]) {
   let size = 0;
   for await (const chunk of request) {
     size += chunk.length;
-    if (size <= 2048) {
+    if (size <= maxBytes) {
       chunks.push(chunk);
     }
   }
-  if (size > 2048) {
+  if (size > maxBytes) {
     throw new RoomError(413, "too_large", "Solicitud demasiado grande.");
   }
   let body;
@@ -96,7 +97,16 @@ function createPrototypeServer({ basePath = "", now = () => performance.now(), g
     throw new Error("Invalid base path");
   }
   const rooms = new Rooms(now);
+  const signaling = ghostTestRoom ? createGhostSignaling(rooms) : null;
   let designateNextRoom = ghostTestRoom;
+
+  function connection(result) {
+    if (signaling && result.room.interpolateGhost) {
+      result.room.directGhost = true;
+    }
+    return result;
+  }
+
   const server = http.createServer(async (request, response) => {
     try {
       const host = request.headers.host?.toLowerCase();
@@ -112,28 +122,41 @@ function createPrototypeServer({ basePath = "", now = () => performance.now(), g
       }
       const pathname = url.pathname.slice(basePath.length);
       const action = pathname.match(/^\/api\/carrera\/room\/(loaded|ready|unavailable|finish|ghost)$/)?.[1];
+      const direct = pathname.match(/^\/api\/carrera\/room\/direct\/(consent|poll|offer|answer|ack|close)$/)?.[1];
       const invitation = pathname.match(/^\/api\/carrera\/invitations\/([^/]+)\/(join|resume)$/);
       const token = request.headers.authorization?.match(/^Bearer ([A-Za-z0-9_-]+)$/)?.[1];
       if (request.method === "POST" && (pathname === "/api/carrera/rooms" || invitation?.[2] === "join")) {
         const { name } = await readFields(request);
         if (invitation) {
-          json(response, 201, rooms.join(invitation[1], name));
+          json(response, 201, connection(rooms.join(invitation[1], name)));
         } else {
           const created = rooms.create(name, { interpolateGhost: designateNextRoom });
+          if (designateNextRoom) {
+            signaling.designate(rooms.state(created.invitation));
+          }
           designateNextRoom = false;
-          json(response, 201, created);
+          json(response, 201, connection(created));
         }
       } else if (request.method === "POST" && pathname === "/api/carrera/join") {
         const { invitation, name } = await readFields(request, ["invitation", "name"]);
-        json(response, 201, rooms.join(invitation, name));
+        json(response, 201, connection(rooms.join(invitation, name)));
       } else if (request.method === "POST" && pathname === "/api/carrera/resume") {
         const { invitation } = await readFields(request, ["invitation"]);
-        json(response, 200, rooms.resume(invitation, token));
+        json(response, 200, connection(rooms.resume(invitation, token)));
       } else if (request.method === "POST" && invitation?.[2] === "resume") {
         request.resume();
-        json(response, 200, rooms.resume(invitation[1], token));
+        json(response, 200, connection(rooms.resume(invitation[1], token)));
       } else if (request.method === "GET" && pathname === "/api/carrera/room/result") {
         json(response, 200, rooms.snapshot(token, "result"));
+      } else if (request.method === "POST" && direct && signaling && !url.search) {
+        signaling.authorize(token);
+        const description = direct === "offer" || direct === "answer";
+        const fields = direct === "consent" ? ["accepted", "revision"] : ["raceId", "attemptId"];
+        if (description) {
+          fields.push("sdp");
+        }
+        const body = await readFields(request, fields, description ? 8192 : 2048);
+        json(response, 200, signaling.handle(token, direct, body));
       } else if ((request.method === "GET" && pathname === "/api/carrera/room") ||
           (request.method === "POST" && action)) {
         if (action === "ghost") {
@@ -159,15 +182,23 @@ function createPrototypeServer({ basePath = "", now = () => performance.now(), g
         json(response, 404, { code: "not_found", message: "Ruta no disponible." });
       }
     } catch (error) {
+      request.resume();
       if (error instanceof RoomError) {
         json(response, error.status, { code: error.code, message: error.message });
       } else {
         json(response, 500, { code: "unavailable", message: "La sala no está disponible en este momento." });
       }
+    } finally {
+      signaling?.sweep();
     }
   });
   server.requestTimeout = 5000;
   server.headersTimeout = 5000;
+  if (signaling) {
+    // Erase expired descriptions even if neither browser makes another request.
+    const cleanup = setInterval(signaling.sweep, 250).unref();
+    server.once("close", () => clearInterval(cleanup));
+  }
   return server;
 }
 

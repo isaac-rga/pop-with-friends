@@ -58,6 +58,26 @@ test("wrong-race, duplicate, late and invalid samples cannot refresh or reorder 
   assert.equal(timeline.poseAt(300, 2400, 1, clear), null);
 });
 
+test("transport changes drop the path and keep Carrera sequence and life progression", () => {
+  const timeline = createGhostTimeline("race");
+  const https = observation(1, 100, 50);
+  const direct = observation(2, 180, 70);
+  assert(timeline.accept("race", https, 500, 2000));
+  assert(timeline.accept("race", direct, 550, 2100, "direct"));
+  assert.deepEqual(timeline.poseAt(300, 600, 1, clear), direct.pose);
+  const next = observation(3, 260, 90);
+  assert(!timeline.accept("race", next, 650, 2200), "HTTPS cannot replace an active direct pose");
+  assert.deepEqual(timeline.poseAt(380, 650, 1, clear), direct.pose);
+
+  timeline.fallbackToHttps();
+  assert.equal(timeline.poseAt(380, 650, 1, clear), null);
+  assert(!timeline.accept("race", next, 650, 2200, "direct"), "a late direct pose cannot reopen the channel");
+  assert(!timeline.accept("race", direct, 650, 2200), "the last direct pose is not replayed by HTTPS");
+  assert(!timeline.accept("race", next, 650, 650), "an expired pose cannot repopulate the Ghost");
+  assert(timeline.accept("race", next, 650, 2200));
+  assert.deepEqual(timeline.poseAt(380, 650, 1, clear), next.pose);
+});
+
 test("Habitación and life changes or gaps draw the current observation without a connecting path", () => {
   const first = observation(1, 100, 50);
   const regular = observation(2, 180, 70);
