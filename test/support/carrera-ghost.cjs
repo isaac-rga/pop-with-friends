@@ -255,9 +255,14 @@ async function checkGhostFrames(page) {
       if (name === "kid-135r") {
         const prince = pixels(game.cache.getImage("kid"), 62, 1910, 9, 50);
         const silhouette = pixels(source, x, y, width, height);
-        exactMask = silhouette.length === prince.length && prince.some((value, i) => i % 4 === 3 && value > 0) &&
-          silhouette.every((value, i) => i % 4 === 3 ? value === prince[i] :
-            !prince[i - i % 4 + 3] || value === [90, 109, 132][i % 4]);
+        const firstOpaque = prince.findIndex((value, i) => i % 4 === 3 && value === 255);
+        const color = silhouette.slice(firstOpaque - 3, firstOpaque);
+        const [red, green, blue] = color;
+        exactMask = firstOpaque >= 3 && red < green && green < blue && red > 0 && blue < 160 &&
+          silhouette.length === prince.length && silhouette.every((value, i) => {
+            const channel = i % 4;
+            return channel === 3 ? value === prince[i] : prince[i + 3 - channel] !== 255 || value === color[channel];
+          });
       }
       return {
         frame: ghost.frameName, usesShadowArt: source === game.cache.getImage("shadow"), exactMask,
