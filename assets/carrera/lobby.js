@@ -14,21 +14,41 @@ let leaving = false;
 let pendingReady = null;
 let readinessRevision = 0;
 let closed = false;
+let clockDeparture;
+let clockSampleMs = Infinity;
+let clockRevision;
 
 function showError(message) {
   element("error").textContent = message;
   element("error").hidden = false;
 }
 
-function startClock(elapsedMs) {
-  // Anchor to the room's elapsed time, then keep time independently of Phaser and polling.
-  const departure = performance.now() - elapsedMs;
+function sampleClock(room, sentAt) {
+  if (room.phase === "waiting") {
+    return;
+  }
+  const revision = room.revision ?? 0;
+  if (revision !== clockRevision) {
+    clockRevision = revision;
+    clockSampleMs = Infinity;
+  }
+  // The room sampled its clock during this request. Prefer the narrowest interval.
+  const duration = performance.now() - sentAt;
+  if (duration < clockSampleMs) {
+    clockSampleMs = duration;
+    const untilDeparture = room.phase === "countdown" ? room.remainingMs : -room.elapsedMs;
+    clockDeparture = sentAt + duration / 2 + untilDeparture;
+  }
+}
+
+function startClock() {
   const clock = element("race-clock");
+  let displayedTenths = 0;
   function paintClock(now) {
-    const tenths = Math.round(Math.max(0, now - departure) / 100);
-    const minutes = String(Math.floor(tenths / 600)).padStart(2, "0");
-    const seconds = String(Math.floor(tenths / 10) % 60).padStart(2, "0");
-    const display = `${minutes}:${seconds},${tenths % 10}`;
+    displayedTenths = Math.max(displayedTenths, Math.round((now - clockDeparture) / 100));
+    const minutes = String(Math.floor(displayedTenths / 600)).padStart(2, "0");
+    const seconds = String(Math.floor(displayedTenths / 10) % 60).padStart(2, "0");
+    const display = `${minutes}:${seconds},${displayedTenths % 10}`;
     if (clock.textContent !== display) {
       clock.textContent = display;
     }
@@ -54,7 +74,7 @@ function render(room) {
   }
   if (room.phase === "started" && prepared) {
     started = true;
-    startClock(room.elapsedMs);
+    startClock();
     element("ready").disabled = true;
     element("room").hidden = true;
     element("race-status").hidden = false;
@@ -97,6 +117,7 @@ function renderMembers(members) {
 }
 
 async function refresh() {
+  const sentAt = performance.now();
   try {
     let room;
     try {
@@ -123,6 +144,7 @@ async function refresh() {
       }
     }
     if (!leaving) {
+      sampleClock(room, sentAt);
       render(room);
       element("connection").textContent = "";
       element("race-connection").hidden = true;

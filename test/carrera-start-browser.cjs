@@ -173,6 +173,26 @@ async function measure(host, guest, trial, route, delayMap) {
 }
 
 async function checkRaceClock(host, guest) {
+  let delayedStart = false;
+  await guest.route("**/api/carrera/room", async (route) => {
+    const response = await route.fetch();
+    if (!delayedStart && (await response.json()).phase === "started") {
+      delayedStart = true;
+      await wait(600);
+    }
+    await route.fulfill({ response });
+  });
+  await Promise.all([waitReady(host), waitReady(guest)]);
+  await ready(host).click();
+  await ready(guest).click();
+  await Promise.all([host, guest].map(async (page) => {
+    await page.getByText("Salida en 3…", { exact: true }).waitFor();
+    assert.equal(await page.getByRole("timer", { name: "Cronómetro" }).count(), 0);
+    await page.getByText("Nivel 1 en marcha", { exact: true }).waitFor();
+  }));
+  assert(delayedStart);
+  await guest.unroute("**/api/carrera/room");
+
   const clock = (page) => page.getByRole("timer", { name: "Cronómetro" });
   const readClock = async (page) => {
     const value = await clock(page).textContent();
@@ -183,7 +203,7 @@ async function checkRaceClock(host, guest) {
   assert(await clock(host).isVisible());
   assert(await clock(guest).isVisible());
   const [hostTime, guestTime] = await Promise.all([readClock(host), readClock(guest)]);
-  assert(Math.abs(hostTime - guestTime) <= 300, "clocks use the same departure in loopback");
+  assert(Math.abs(hostTime - guestTime) <= 300, "a delayed start response must not offset the clock");
 
   const frame = host.locator("[data-carrera-level]");
   const setPaused = (paused) => frame.evaluate((element, value) => {
@@ -232,7 +252,10 @@ async function checkRaceClock(host, guest) {
     await cdp.detach();
     await tab.close();
   }
-  process.stdout.write(JSON.stringify({ check: "common-clock", contexts: 2, pause: true, restart: true, backgroundTab: true }) + "\n");
+  process.stdout.write(JSON.stringify({
+    check: "common-clock", contexts: 2, delayedStartResponseMs: 600,
+    clockDifferenceMs: Math.abs(hostTime - guestTime), pause: true, restart: true, backgroundTab: true
+  }) + "\n");
 }
 
 async function cancelBeforeStart(host, guest, depart, restored) {
@@ -439,18 +462,13 @@ async function run() {
       }
       const base = runtime ? runtime.base : `http://127.0.0.1:${server.address().port}${basePath}/`;
       try {
+        await pair(browser, base, checkRaceClock);
         for (let trial = 1; trial <= trials; trial++) {
           let release;
           let seen;
           const delayMap = { seen: new Promise((resolve) => { seen = resolve; }), release: () => release() };
           const mapGate = new Promise((resolve) => { release = resolve; });
-          await pair(browser, base, async (host, guest) => {
-            assert.equal(await host.getByRole("timer", { name: "Cronómetro" }).count(), 0);
-            await measure(host, guest, trial, basePath || "/", delayMap);
-            if (trial === 1) {
-              await checkRaceClock(host, guest);
-            }
-          },
+          await pair(browser, base, (host, guest) => measure(host, guest, trial, basePath || "/", delayMap),
             { configureGuest: (page) => page.route("**/assets/maps/level1.json", async (route) => {
               seen();
               await mapGate;

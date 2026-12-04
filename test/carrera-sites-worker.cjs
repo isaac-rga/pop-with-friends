@@ -71,8 +71,8 @@ test("two workerd Workers use shared D1 to claim seats, commit one start and pru
   ]);
   assert.equal(ready.filter(({ phase }) => phase === "countdown").length, 1);
   assert(ready.every(({ startedAtMs }) => startedAtMs === undefined));
-  const countdown = (await db.prepare("SELECT state FROM carrera_rooms").first("state"));
-  assert.equal(JSON.parse(countdown).started, false);
+  const countdown = JSON.parse(await db.prepare("SELECT state FROM carrera_rooms").first("state"));
+  assert.equal(countdown.started, false);
 
   const startObservations = [];
   for (let i = 0; i < 35 && !startObservations.length; i++) {
@@ -87,15 +87,18 @@ test("two workerd Workers use shared D1 to claim seats, commit one start and pru
   const [hostClock, guestClock] = await Promise.all([snapshot(b, activeHost), snapshot(a, guest)]);
   for (const clock of [hostClock, guestClock]) {
     assert.equal(clock.phase, "started");
-    assert.equal(clock.startedAtMs, JSON.parse(countdown).deadline);
+    assert.equal(clock.startedAtMs, countdown.deadline);
     assert(clock.elapsedMs >= 0);
   }
   await wait(100);
   const laterClock = await snapshot(a, activeHost);
   assert.equal(laterClock.startedAtMs, hostClock.startedAtMs);
   assert(laterClock.elapsedMs >= hostClock.elapsedMs + 100);
+  const outsider = await call(a, "room", { token: host.invitation });
+  assert.equal(outsider.status, 401);
+  assert.equal((await outsider.json()).startedAtMs, undefined);
   const started = JSON.parse(await db.prepare("SELECT state FROM carrera_rooms").first("state"));
-  assert.equal(started.deadline, JSON.parse(countdown).deadline);
+  assert.equal(started.deadline, countdown.deadline);
   assert.equal((await call(b, "resume", {
     body: { invitation: host.invitation }, token: guest.resumeToken
   })).status, 410);
