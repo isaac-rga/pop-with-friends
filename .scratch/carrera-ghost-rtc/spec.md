@@ -1,0 +1,42 @@
+# Ghost de Carrera por WebRTC con consentimiento
+
+**Status:** ready-for-agent
+
+**Base.** Versión publicada v5, commit `239ca98613971e37973db3ef7f9bcd8f5c710774` de `feature/carrera-ghost`. Este documento recoge el acuerdo con Isaac y propone dos cortes de implementación sujetos a aprobación.
+
+## Problema y propuesta
+
+En una partida real con la v5 por HTTPS, el Ghost se veía entrecortado. Quedó una observación cualitativa, sin medición de RTT. PrinceJS captura la pose tras actualizar el mundo cada 80 ms. El intercambio HTTPS apunta a la misma cadencia, pero espera la respuesta anterior antes de enviar la siguiente muestra. El sprite aplica `x/y` directamente al recibirla. La espera variable y esos saltos de posición pueden contribuir a lo observado. [Intercambio actual](../../assets/carrera/ghost.js) · [Adaptador de PrinceJS](../../assets/carrera/game.js).
+
+Probar un DataChannel directo solo para las poses efímeras del Ghost en el nivel 1. Comparar HTTPS y WebRTC con el mismo renderizado interpolado. La autoridad de Sala sigue por HTTPS y conserva el acceso al sitio, la invitación y la credencial activa de cada asiento. [Especificación de Ghost](../carrera-ghost/spec.md) · [Glosario](../../GLOSSARY.md).
+
+## Historias de usuario
+
+1. Como participante invitado a la prueba, quiero saber que el rival podría conocer mi IP y elegir si acepto el modo directo. Ambos deben aceptarlo antes de negociar. Puedo jugar por HTTPS si rechazo o retiro mi consentimiento.
+2. Como observador, quiero reconocer los pasos, giros y saltos reales del rival y ver qué transporte está usando mi Ghost para poder comparar los dos modos.
+3. Como participante, quiero seguir corriendo con el mismo Cronómetro y recuperar el Ghost por HTTPS automáticamente si el canal directo falla, sin repetir la salida.
+
+## Diseño
+
+- **Autoridad.** HTTPS gestiona Sala, pertenencia, Listo, salida común, latido y caducidad de Carrera, referencia del Cronómetro, Marcas y Resultado. El latido sigue activo durante el modo directo. Ni una pose ni la señalización lo renuevan. Un fallo visual puede agotar la frescura del Ghost. Solo la Sala decide el desenlace y este prevalece sobre cualquier muestra tardía.
+- **Activación.** Backend desactivado por defecto. Habilitar solo una Sala de prueba designada en un entorno autorizado, con los dos asientos autenticados y un consentimiento explícito por conexión activa. El acceso y la invitación se mantienen. La interfaz de prueba distingue «HTTPS», «Conectando por WebRTC», «WebRTC directo» y «HTTPS de respaldo». Mostrar «WebRTC directo» solo cuando el Ghost use una muestra válida por ese canal. Al retirar consentimiento, cerrar el canal y volver a HTTPS.
+- **Transporte visual.** Probar un DataChannel sin orden ni retransmisiones y con cola acotada. Priorizar la última pose. Compartir muestreador y formato (Carrera, secuencia, vida, tiempo de captura relativo a la salida, Habitación, posición, orientación, fotograma y recorte). Validar límites, frescura y progresión al recibir. Mantener el orden de secuencia y vida al cambiar de transporte. Empezar por HTTPS. Si vence la apertura, se cierra el canal o faltan muestras nuevas, cerrar la conexión directa y volver a HTTPS durante el resto de la Carrera. Ambos asientos detectan el cierre o silencio. Esperar una pose vigente para volver a dibujar. Si vence la frescura, ocultar la ubicación y mostrar «Señal intermitente».
+- **Renderizado.** Mantener un búfer breve y común y actualizar `x/y` en cada render entre dos muestras reales que acoten el instante dibujado. Usar orientación, fotograma y recorte observados. Descartar la trayectoria al cambiar de Habitación local o remota, al morir, al cambiar de vida, tras un hueco visual o al cambiar de transporte. Ante una discontinuidad, mostrar la pose vigente si es válida y visible. Sin extrapolar ni fabricar trayectos. El Ghost sigue siendo visual y ajeno a las colisiones y a la cámara.
+- **Señalización.** Reutilizar HTTPS del mismo origen y la credencial activa de asiento. Autorizar únicamente a los dos miembros de la Sala de prueba. Verificar consentimiento mutuo y vincular cada negociación a sus conexiones vigentes, Carrera e intento de negociación. El anfitrión ofrece y el invitado responde. Proponer un buzón efímero por asiento, con límites de tamaño, frecuencia, número de mensajes y TTL breve. Entregar solo al otro asiento, descartar tras confirmación o vencimiento y limpiar al cerrar o revocar. Sin caché, logs ni telemetría de SDP, candidatos o IP. Las Salas ordinarias carecen de acceso y de controles visibles para esta ruta.
+
+## Entorno y aceptación
+
+Node en loopback permite ensayar en dos navegadores locales con un buzón en memoria. Sites sirve juego y API desde el mismo origen. D1 comparte la Sala entre instancias y sus copias tienen retención propia. Para el buzón alojado, evaluar D1 con solo sobres cifrados entre navegadores, claves efímeras ligadas a los asientos y descartadas al cerrar la negociación, y borrado del buzón al vencer. Confirmar las garantías de retención antes de usarlo. La memoria de un Worker no asegura entrega entre instancias. Comprobar los tamaños reales frente al límite JSON actual de 2 KiB y acotar por separado la señalización. Si el almacenamiento disponible no cumple, el ensayo queda local hasta aprobar un mecanismo compartido. [Prototipo local](../../docs/agents/carrera-prototype.md) · [Worker y D1](../../docs/agents/carrera-sites-runbook.md).
+
+1. **Primera aceptación de producto, tras implementar.** Isaac y Coco juegan una Carrera real con el prototipo. Repetir el mismo guion con la misma versión, muestreador, búfer y renderizado, primero por HTTPS y luego con el modo directo confirmado en pantalla. Un jugador se queda quieto mientras el otro da pasos, gira y salta. Después cruza el límite de Habitación y vuelve. Intercambiar papeles. Más tarde, si el entorno lo permite, cortar brevemente solo el canal visual directo con HTTPS aún activo y observar la transición y recuperación, sin afectar al Cronómetro, la salida ni las Marcas.
+2. **Evidencia.** Registrar SHA, versión servida, navegadores, tipo de red y transporte usado durante cada tramo. Distinguir dos navegadores locales de dos dispositivos en redes distintas. Medir del movimiento real a su aparición con captura sincronizada o relojes calibrados y anotar la incertidumbre, además de la variación visible entre llegadas o actualizaciones. Si no hay referencia común, informar observaciones y variación local sin inferir demora unidireccional a partir de RTT. Un ensayo que cae a HTTPS aporta evidencia de respaldo. El efecto del suavizado puede explorarse aparte comparando HTTPS con y sin interpolación. El ensayo carece de un umbral numérico prefijado.
+3. **Comprobaciones.** Antes de la partida caben el contrato técnico de señalización y las regresiones existentes de HTTP, Carrera y Worker según el entorno. La automatización de aceptación se escribe después de la partida y recoge los escenarios aceptados. [Guion alojado de Ghost](../../docs/agents/carrera-sites-acceptance.md#prueba-completa-del-ghost-en-el-nivel-1).
+
+La prueba directa empieza sin servidores ICE externos. El éxito local no demuestra conectividad entre dos redes. Si la red requiere STUN, TURN u otro servicio, registrar el bloqueo y la aprobación necesaria. Quedan fuera de esta fase las integraciones de STUN/TURN, comprar TURN, eludir políticas de red, cámara, micrófono y activar el modo directo por defecto en Salas públicas. La prueba entre redes requiere un origen HTTPS compartido y autorizado. Esta propuesta no registra resultados ni autoriza publicar el prototipo.
+
+## Cortes propuestos
+
+1. **Ghost interpolado por HTTPS en la Sala de prueba.** Sin bloqueos. Entrega un recorrido jugable con poses reales, búfer por render y cortes de continuidad. Deja preparado el comparador HTTPS en la superficie de prueba, sin exigir otra línea base ahora.
+2. **Ghost directo con consentimiento y vuelta automática a HTTPS.** Depende del corte 1. Entrega la señalización autenticada, el DataChannel, la indicación del transporte y la recuperación en una Carrera jugable. Con el prototipo listo, Isaac y Coco realizan la primera aceptación. Después se codifican los escenarios aceptados.
+
+Cada ticket de implementación tendrá su propia sesión cuando se apruebe el desglose. Quedan por cerrar el mecanismo efímero del entorno compartido y los valores de búfer, frescura y negociación tras observar el prototipo. [Tracker local](../../docs/agents/issue-tracker.md).
