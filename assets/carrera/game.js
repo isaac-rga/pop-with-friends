@@ -85,7 +85,9 @@ export function registerRaceGame(game, frame) {
       this.game.sound.context?.resume().catch(() => {});
     }, { once: true });
     frame.addEventListener("carrera:start", () => this.state.start("Game"), { once: true });
-    emit("carrera:loaded");
+    const cache = this.game.cache;
+    const ghostRooms = new Set(cache.getJSON("level").room.map(({ id }) => id).filter((id) => id > 0));
+    emit("carrera:loaded", ({ room, frame }) => ghostRooms.has(room) && Boolean(cache.getFrameByName("kid", frame)));
   };
 
   const level = new PrinceJS.Game(game);
@@ -105,6 +107,7 @@ export function registerRaceGame(game, frame) {
   let ghost;
   let rivalPose;
   let sampleGhost;
+  let reportGhostDraw;
   level.create = function () {
     PrinceJS.Game.prototype.create.call(this);
     life++;
@@ -205,6 +208,9 @@ export function registerRaceGame(game, frame) {
   frame.addEventListener("carrera:ghost-sampler", ({ detail }) => {
     sampleGhost = detail;
   }, { once: true });
+  frame.addEventListener("carrera:ghost-draw-reporter", ({ detail }) => {
+    reportGhostDraw = detail;
+  });
   frame.addEventListener("carrera:stop", () => {
     finished = true;
     drawGhost();
@@ -224,6 +230,7 @@ export function registerRaceGame(game, frame) {
       if (ghost.visible) {
         ghost.updateTransform();
       }
+      reportGhostDraw?.(ghost.visible && ghost.inCamera);
     }
   };
   level.updateWorld = function () {

@@ -1,8 +1,25 @@
 import { createRoomClient } from "./transport.js";
 import { createGhostExchange } from "./ghost.js";
+import { createDirectGhost } from "./ghost-direct.mjs";
 import { RACE_LIMIT_MS, RACE_SIGNAL_MS, formatRaceTime, roundMarkToTenths } from "./race-time.mjs";
 
-const client = createRoomClient();
+function readTrialLink() {
+  const url = new URL(window.location.href);
+  const fragment = new URLSearchParams(url.hash.slice(1));
+  if (!fragment.has("trial")) {
+    return undefined;
+  }
+  url.hash = "";
+  window.history.replaceState(null, "", url);
+  const match = /^(host|guest)\.([A-Za-z0-9_-]{32})$/.exec(fragment.get("trial"));
+  return match ? { role: match[1], invitation: match[2] } : null;
+}
+
+let trialAdmission = readTrialLink();
+let invitation = new URLSearchParams(window.location.hash.slice(1)).get("invitation");
+const storedTrialRole = window.history.state?.carreraTrialRole;
+const trialRecovery = invitation === null && ["host", "guest"].includes(storedTrialRole);
+const client = createRoomClient({ trialRole: trialAdmission?.role ?? (trialRecovery ? storedTrialRole : undefined) });
 const element = (id) => document.getElementById(id);
 const roleNames = { host: "Anfitrión", guest: "Invitado" };
 const levelLoadingMessage = "Cargando el nivel 1…";
@@ -11,7 +28,6 @@ const levelFailureMessages = new Map([
   ["asset", "Falló la carga de un recurso del juego."],
   ["map", "Falló la carga del mapa."]
 ]);
-let invitation = new URLSearchParams(window.location.hash.slice(1)).get("invitation");
 let lastSnapshot;
 let timer;
 let signalTimer;
@@ -20,6 +36,9 @@ let visualIntermittent = false;
 let raceLimitTimer;
 let frame;
 let ghost;
+let direct;
+let directPhase = "fallback";
+let announcedDirect = false;
 let role;
 let prepared = false;
 let levelLoadIssue = false;
@@ -97,6 +116,7 @@ function finishRace() {
     return;
   }
   markMs = sampleElapsedMs(performance.now());
+  direct?.stop();
   ghost.stop();
   element("race-time").hidden = true;
   showOwnMark(roundMarkToTenths(markMs));
@@ -109,6 +129,7 @@ function finishRace() {
 }
 
 function stopRace() {
+  direct?.stop();
   element("race-time").hidden = true;
   frame.inert = true;
   ghost.stop();
@@ -155,6 +176,36 @@ function watchRaceSignal(room) {
       paintRaceSignal();
     }, RACE_SIGNAL_MS);
   }
+}
+
+function paintGhostTransport(drawn = false) {
+  const label = directPhase === "open" ? (drawn ? "WebRTC directo" : "Canal WebRTC abierto, sin pose visible") :
+    directPhase === "connecting" ? "Conectando por WebRTC" : "HTTPS de respaldo";
+  const mode = element("ghost-transport-mode");
+  if (mode.textContent !== label) mode.textContent = label;
+  if (directPhase === "open" && drawn && !announcedDirect) {
+    announcedDirect = true;
+    element("ghost-transport-announcement").textContent = label;
+  } else if (directPhase === "fallback") {
+    element("ghost-transport-announcement").textContent = label;
+  }
+}
+
+function disableDirectControl() {
+  const control = element("ghost-https");
+  if (document.activeElement === control) element("ghost-transport-status").focus();
+  control.disabled = true;
+}
+
+function updateDirectGhost(room, sentAt) {
+  if (!direct || !started || !room.raceId) return;
+  if (markMs !== undefined || resultOnly || room.timedOut || room.members.some((member) => !member.connected || member.intermittent) ||
+      !room.result.members.every(({ outcome }) => outcome === "racing")) {
+    direct.stop();
+    return;
+  }
+  ghost.observeClock(room.raceId, room.elapsedMs, sentAt);
+  direct.watch(room.raceId, room.revision ?? 0);
 }
 
 function renderRaceResult(room) {
@@ -326,10 +377,12 @@ async function refresh() {
     if (!leaving) {
       sampleClock(room, sentAt);
       render(room);
+      updateDirectGhost(room, sentAt);
       element("connection").textContent = "";
       watchRaceSignal(room);
     }
   } catch (error) {
+    direct?.stop();
     pendingReady = null;
     element("ready").disabled = true;
     if (["room_closed", "already_started", "not_a_member", "seat_unavailable"].includes(error.code)) {
@@ -380,7 +433,7 @@ function preloadLevel() {
       visualIntermittent = intermittent;
       paintRaceSignal();
     }
-  });
+  }, direct ? { direct, onDirectDrawn: paintGhostTransport } : undefined);
   function showLoadIssue(message) {
     if (frame === loadingFrame && !leaving && !closed && !prepared) {
       levelLoadIssue = true;
@@ -446,7 +499,28 @@ element("ready").addEventListener("click", () => {
 function showRoom(result) {
   invitation = result.invitation;
   role = result.role;
-  if (role === "host") {
+  if (result.room.trialRoom === true) {
+    trialAdmission = null;
+    element("room-title").textContent = "Sala de prueba";
+    element("trial-transport").hidden = false;
+    const httpsOnly = window.history.state?.carreraTrialHttpsOnly === true;
+    if (result.room.directAvailable === true && httpsOnly) {
+      client.direct("opt-out", {}, { keepalive: true }).catch(() => {});
+    } else if (result.room.directAvailable === true) {
+      element("ghost-https").hidden = false;
+      direct = createDirectGhost({
+        role, request: client.direct,
+        onState(phase) {
+          directPhase = phase;
+          ghost.useDirect(phase === "open");
+          paintGhostTransport();
+          if (phase === "fallback") disableDirectControl();
+        },
+        onSample: (sample) => ghost.receiveDirect(sample)
+      });
+    }
+    window.history.replaceState({ carreraTrialRole: result.role, ...(httpsOnly ? { carreraTrialHttpsOnly: true } : {}) }, "");
+  } else if (role === "host") {
     const link = new URL("carrera.html", window.location.href);
     link.hash = new URLSearchParams({ invitation }).toString();
     element("invitation").value = link.href;
@@ -467,14 +541,34 @@ async function restore() {
   try {
     showRoom(await client.resume(invitation));
   } catch (error) {
-    showError(error.message);
-    const terminal = ["room_closed", "already_started", "invalid_invitation"].includes(error.code);
+    const terminal = ["room_closed", "already_started", "invalid_invitation"].includes(error.code) ||
+      (trialRecovery && ["seat_unavailable", "not_a_member"].includes(error.code));
+    showError(trialRecovery && !terminal ? error.message + " Recarga esta pestaña para volver a intentar." : error.message);
     element("submit").disabled = terminal;
     element("new-room").hidden = !terminal;
   }
 }
 
-if (invitation !== null) {
+if (trialAdmission !== undefined || trialRecovery) {
+  element("entry-title").textContent = "Sala de prueba";
+  if (trialAdmission) {
+    const isHost = trialAdmission.role === "host";
+    element("entry-description").textContent = isHost
+      ? "Elige un nombre para crear la sala de prueba."
+      : "Cuando el anfitrión cree la sala de prueba, elige un nombre para tomar tu asiento.";
+    element("submit").textContent = isHost ? "Crear sala de prueba" : "Entrar a la sala de prueba";
+    element("trial-ip-note").hidden = false;
+    element("submit").setAttribute("aria-describedby", "trial-ip-note");
+  } else {
+    element("entry").hidden = true;
+    if (trialRecovery && client.canResume(null)) {
+      restore();
+    } else {
+      showError("Enlace de invitación no válido o asiento de prueba no disponible.");
+      element("new-room").hidden = false;
+    }
+  }
+} else if (invitation !== null) {
   element("entry-title").textContent = "Te han invitado";
   element("entry-description").textContent = "Elige un nombre para ocupar el asiento del invitado.";
   element("submit").textContent = "Entrar a la sala";
@@ -492,13 +586,23 @@ element("entry-form").addEventListener("submit", async (event) => {
   element("error").hidden = true;
   try {
     const name = element("name").value;
-    showRoom(invitation === null ? await client.create(name) : await client.join(invitation, name));
+    if (trialAdmission) {
+      showRoom(await client.joinTrial(trialAdmission.invitation, name));
+    } else if (trialAdmission === undefined && !trialRecovery) {
+      showRoom(invitation === null ? await client.create(name) : await client.join(invitation, name));
+    }
   } catch (error) {
     showError(error.message || "No se pudo conectar con la sala. Inténtalo de nuevo.");
     const terminal = ["room_closed", "already_started"].includes(error.code);
     element("submit").disabled = terminal;
     element("new-room").hidden = !terminal;
   }
+});
+
+element("ghost-https").addEventListener("click", () => {
+  direct.optOut();
+  disableDirectControl();
+  window.history.replaceState({ ...window.history.state, carreraTrialHttpsOnly: true }, "");
 });
 
 element("copy").addEventListener("click", async () => {
@@ -522,6 +626,7 @@ window.addEventListener("pagehide", () => {
   window.clearTimeout(timer);
   window.clearTimeout(signalTimer);
   window.clearTimeout(raceLimitTimer);
+  direct?.stop();
   ghost?.stop();
   if (frame && !resultOnly) {
     // Keep a just-recorded mark even if departure overtakes its regular report.
@@ -531,8 +636,8 @@ window.addEventListener("pagehide", () => {
 // A pasted invitation can change only the fragment. Reinitialize the page rather
 // than keeping the previous invitation or an unrelated in-memory seat.
 window.addEventListener("hashchange", () => {
-  const nextInvitation = new URLSearchParams(window.location.hash.slice(1)).get("invitation");
-  if (nextInvitation !== invitation) {
+  const fragment = new URLSearchParams(window.location.hash.slice(1));
+  if (fragment.has("trial") || fragment.get("invitation") !== invitation) {
     window.location.reload();
   }
 });

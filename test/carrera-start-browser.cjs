@@ -7,8 +7,8 @@ const { setTimeout: wait } = require("node:timers/promises");
 const { createPrototypeServer } = require("../prototype/server.cjs");
 const { dieAtFirstGuard, spawnAtLevelOneExit, climbLevelOneExit } = require("./support/prince-level-one.cjs");
 const {
-  captureGhostSweep, checkGhost, checkGhostJumps, checkGhostWallSweep, checkRoomsAndStaleGhost, readScene,
-  recordPrinceAndGhost, settle, spawnInRoom, waitForGhost
+  captureGhostSweep, checkGhost, checkGhostInterpolation, checkGhostJumps, checkGhostWallSweep,
+  checkRoomsAndStaleGhost, readScene, recordPrinceAndGhost, settle, spawnInRoom, waitForGhost
 } = require("./support/carrera-ghost.cjs");
 const useSitesWorker = process.argv.includes("--sites-worker");
 const sitesRuntime = useSitesWorker ? require("./support/sites-runtime.cjs") : null;
@@ -16,6 +16,8 @@ const useHosted = process.argv.includes("--hosted");
 const ghostOnly = process.argv.includes("--ghost");
 const sweepOnly = useSitesWorker && process.argv.includes("--ghost-sweep");
 const preloadOnly = process.argv.includes("--preload");
+const interpolationOnly = process.argv.includes("--ghost-interpolation");
+const trialAdmissionOnly = process.argv.includes("--trial-admission");
 const hostName = "Anfitrión de prueba";
 const guestName = "Invitado de prueba";
 
@@ -88,6 +90,7 @@ async function pair(browser, base, check, { configureHost, configureGuest, hoste
       assert.equal(invitation.protocol, "https:");
       for (const page of [host, guest]) {
         assert.deepEqual(await page.context().cookies(), []);
+        assert(await page.locator("#trial-transport").isHidden());
         assert.equal(await page.getByRole("checkbox", { name: /WebRTC/ }).count(), 0);
       }
     }
@@ -110,6 +113,97 @@ const ready = (page) => page.getByRole("button", { name: "Listo", exact: true })
 
 async function waitReady(page) {
   await page.locator("#ready:enabled").waitFor();
+}
+
+async function checkTrialAdmission(browser, runtime) {
+  const { base, db } = runtime;
+  const invitations = await sitesRuntime.provisionTrial(db);
+  const contexts = await Promise.all([0, 1].map(() => browser.newContext({ ignoreHTTPSErrors: true })));
+  const [host, guest] = await Promise.all(contexts.map((context) => context.newPage()));
+  const map = "**/assets/maps/level1.json";
+  const requests = [];
+  try {
+    const insecure = await sitesRuntime.openRuntime();
+    const httpPage = await contexts[0].newPage();
+    try {
+      let requestedAdmission = false;
+      httpPage.on("request", (request) => {
+        if (new URL(request.url()).pathname.startsWith("/api/carrera/")) {
+          requestedAdmission = true;
+        }
+      });
+      await httpPage.goto(insecure.base + "carrera.html#trial=host." + invitations.host);
+      await httpPage.getByLabel("Tu nombre").fill(hostName);
+      await httpPage.locator("#submit").click();
+      await httpPage.getByText("Abre la sala de prueba por HTTPS.", { exact: true }).waitFor();
+      assert.equal(requestedAdmission, false);
+    } finally {
+      await httpPage.close();
+      await insecure.close();
+    }
+    for (const [page, role, name] of [[host, "host", hostName], [guest, "guest", guestName]]) {
+      page.on("request", (request) => {
+        const url = request.url();
+        requests.push({
+          route: new URL(url).pathname,
+          containedInvitation: Object.values(invitations).some((token) => url.includes(token))
+        });
+      });
+      // Commit admission on the real Worker and simulate losing just the reply.
+      await page.route("**/api/carrera/trial/" + role, async (route) => {
+        const response = await route.fetch();
+        try {
+          assert.equal(response.status(), 201);
+        } finally {
+          await response.dispose();
+          await route.abort();
+        }
+      }, { times: 1 });
+      await page.route(map, (route) => route.abort());
+      await page.goto(base + "carrera.html#trial=" + role + "." + invitations[role]);
+      await page.getByRole("heading", { name: "Sala de prueba" }).waitFor({ timeout: 5000 });
+      assert(page.url() === base + "carrera.html");
+      await page.getByLabel("Tu nombre").fill(name);
+      await page.locator("#submit").click();
+      await page.getByRole("list", { name: "Jugadores" }).getByText(name, { exact: true }).waitFor({ timeout: 5000 });
+      await page.getByRole("button", { name: "Reintentar carga" }).waitFor();
+      assert(await ready(page).isDisabled());
+      assert(await page.locator("#invitation-panel").isHidden());
+      assert(await page.locator("#ghost-transport-mode").isVisible());
+      assert.equal(await page.locator("#ghost-transport-mode").textContent(), "HTTPS de respaldo");
+      assert.equal(await page.getByRole("checkbox", { name: /WebRTC/ }).count(), 0);
+      await page.unroute(map);
+      await page.getByRole("button", { name: "Reintentar carga" }).click();
+      await waitReady(page);
+    }
+    for (const page of [host, guest]) {
+      await page.reload();
+      await waitReady(page);
+      const roster = page.getByRole("list", { name: "Jugadores" });
+      assert.equal(await roster.getByRole("listitem").count(), 2);
+      assert(await roster.getByText(hostName, { exact: true }).isVisible());
+      assert(await roster.getByText(guestName, { exact: true }).isVisible());
+    }
+    await Promise.all([ready(host).click(), ready(guest).click()]);
+    await Promise.all([host, guest].map((page) => page.getByText("Nivel 1 en marcha", { exact: true }).waitFor()));
+    assert(requests.every(({ containedInvitation }) => !containedInvitation));
+    assert(!requests.some(({ route }) => route.startsWith("/api/carrera/room/direct/")));
+    for (const role of ["host", "guest"]) {
+      assert.equal(requests.filter(({ route }) => route === "/api/carrera/trial/" + role).length, 1);
+    }
+    assert.equal(requests.filter(({ route }) => route === "/api/carrera/trial/resume").length, 4);
+    console.log(JSON.stringify({ check: "trial-admission", contexts: 2, transport: "HTTPS", blockedCleartext: true,
+      bothRolesRecoveredLostReply: true, bothRolesRetriedLoad: true, bothRolesReloaded: true, bothRolesPlaying: true }));
+  } catch (error) {
+    // Playwright navigation errors can include the full URL passed to goto.
+    for (const invitation of Object.values(invitations)) {
+      error.message = error.message.replaceAll(invitation, "[invitación omitida]");
+      error.stack = error.stack?.replaceAll(invitation, "[invitación omitida]");
+    }
+    throw error;
+  } finally {
+    await Promise.all(contexts.map((context) => context.close()));
+  }
 }
 
 async function checkSlowHostPreload(browser, base) {
@@ -534,6 +628,19 @@ async function startRace(host, guest) {
   await ready(host).click();
   await ready(guest).click();
   await Promise.all([host, guest].map((page) => page.getByText("Nivel 1 en marcha", { exact: true }).waitFor()));
+}
+
+async function checkSitesGhostInterpolation(browser, runtime) {
+  await pair(browser, runtime.base, async (host, guest) => {
+    await startRace(host, guest);
+    await checkGhostInterpolation(host, guest, runtime.mf);
+  }, {
+    configureHost: async (page) => {
+      await captureGhostSweep(page);
+      await spawnInRoom(page, 20, 18);
+    },
+    configureGuest: (page) => spawnInRoom(page, 20, 17)
+  });
 }
 
 async function checkRaceSignal(host, guest) {
@@ -1001,8 +1108,11 @@ async function cancelBeforeStart(host, guest, depart, restored) {
   await Promise.all([waitReady(host), waitReady(guest)]);
   await ready(host).click();
   await host.getByText("Esperando a que tu rival pulse Listo.").waitFor();
-  await ready(guest).click();
-  await host.getByText("Salida en 3…", { exact: true }).waitFor();
+  // Observe the first second before the click can start the shared countdown.
+  await Promise.all([
+    host.getByText("Salida en 3…", { exact: true }).waitFor(),
+    ready(guest).click()
+  ]);
   const staying = depart.role === "host" ? guest : host;
   const leaving = depart.role === "host" ? host : guest;
   await depart.action(leaving);
@@ -1207,6 +1317,16 @@ async function run() {
       }
       const base = runtime ? runtime.base : `http://127.0.0.1:${server.address().port}${basePath}/`;
       try {
+        if (trialAdmissionOnly) {
+          assert(runtime, "Trial admission needs the local Sites Worker");
+          await checkTrialAdmission(browser, runtime);
+          return;
+        }
+        if (interpolationOnly) {
+          assert(runtime, "Ghost interpolation needs the local Sites Worker");
+          await checkSitesGhostInterpolation(browser, runtime);
+          return;
+        }
         if (useSitesWorker && !preloadOnly) {
           await pair(browser, base, async (host, guest) => {
             await startRace(host, guest);
@@ -1264,12 +1384,12 @@ async function run() {
         }
         await pair(browser, base, async (host, guest) => {
           await startRace(host, guest);
-          const first = await checkGhost(host, guest, useSitesWorker);
-          const second = await checkGhost(guest, host, useSitesWorker);
-          if (useSitesWorker) {
-            assert(first + second > 0, "The Sites Worker must draw movement between observed poses");
-          }
+          await checkGhost(host, guest, useSitesWorker);
+          await checkGhost(guest, host, useSitesWorker);
         });
+        if (runtime) {
+          await checkSitesGhostInterpolation(browser, runtime);
+        }
         await pair(browser, base, async (host, guest) => {
           await startRace(host, guest);
           await checkRoomsAndStaleGhost(host, guest, guestName, hostName);
@@ -1330,6 +1450,9 @@ async function run() {
           route: basePath || "/", failedMapBlocked: true, bothRolesReload: true,
           bothRolesHeartbeatExpiryAndRecovery: true, rivalDisconnectedAndSoloContinues: true
         }) + "\n");
+        if (runtime) {
+          await checkTrialAdmission(browser, runtime);
+        }
       } finally {
         if (runtime) {
           await runtime.close();

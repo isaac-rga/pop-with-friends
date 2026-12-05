@@ -35,5 +35,8 @@ _Evitar_: sala como sinónimo de habitación.
 Espacio privado de encuentro de dos jugadores, al que se entra por enlace y con un nombre, para participar en **Carrera** o **Cooperativo**.
 _Evitar_: habitación del palacio como sinónimo de sala.
 
+**Sala de prueba**:
+Sala de **Carrera** para dos asientos previamente invitados a un ensayo. La entrada informa de la posible exposición de IP y cada participante puede elegir jugar por HTTPS.
+
 **Cooperativo**:
 Modo en el que dos personajes interactúan en un mundo compartido para superar un reto juntos. Su primera entrega prevista es una habitación con interruptor, puerta, trampa y salida.

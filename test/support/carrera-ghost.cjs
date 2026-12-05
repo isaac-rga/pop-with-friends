@@ -1,12 +1,15 @@
 "use strict";
 
 const assert = require("node:assert/strict");
+const { performance } = require("node:perf_hooks");
 const { setTimeout: wait } = require("node:timers/promises");
 const { frames: kidFrames } = require("../../assets/gfx/kid.json");
 const { frames: shadowFrames } = require("../../assets/gfx/shadow.json");
 
 const frame = (page) => page.frame({ url: /\/jugar\.html/ });
 const ghostRequests = "**/api/carrera/room/ghost";
+const interpolationFrom = { room: 20, x: 253, y: 55, face: -1, frame: "kid-151" };
+const interpolationTo = { ...interpolationFrom, x: 274 };
 
 function ghostFrame(frame) {
   const shadow = frame.replace("kid-", "shadow-");
@@ -140,6 +143,36 @@ function findGhostObservation(actual, at, pose, allowInterpolation) {
   return index === -1 ? undefined : { ...actual[index], interpolated: true };
 }
 
+async function waitForBriefGhostPose(observer, runner, { action, face, croppedFrame }, move) {
+  await frame(runner).evaluate(({ action, face, croppedFrame }) => {
+    const game = Phaser.GAMES[0];
+    const matches = action && new RegExp(action);
+    function hold({ detail: { pose } }) {
+      const { kid } = game.state.getCurrentState();
+      if (!pose || (matches && !matches.test(kid.action)) || (face !== undefined && pose.face !== face) ||
+          (croppedFrame && (pose.frame !== croppedFrame || !pose.crop))) {
+        return;
+      }
+      window.frameElement.removeEventListener("carrera:pose", hold);
+      game.paused = true;
+    }
+    // A brief frame can otherwise fall entirely between two HTTPS exchanges.
+    window.frameElement.addEventListener("carrera:pose", hold);
+  }, { action: action?.source, face, croppedFrame });
+  try {
+    await move();
+    await frame(runner).waitForFunction(() => Phaser.GAMES[0].paused);
+    if (croppedFrame) {
+      await frame(observer).waitForFunction((name) => window.ghostTraces.ghost.some(({ pose }) =>
+        pose?.length === 5 && pose[3] === name), croppedFrame);
+    } else {
+      await waitForGhost(observer, (await readScene(runner)).kid);
+    }
+  } finally {
+    await frame(runner).evaluate(() => { Phaser.GAMES[0].paused = false; });
+  }
+}
+
 async function checkGhost(host, guest, allowInterpolation = false) {
   await Promise.all([settle(host), settle(guest)]);
   const rival = await readScene(guest);
@@ -166,16 +199,18 @@ async function checkGhost(host, guest, allowInterpolation = false) {
     return kid.action.startsWith("step") && kid.charFrame !== 15;
   });
   await settle(guest);
-  await pressUntil(guest, ["ArrowLeft"], () => Phaser.GAMES[0].state.getCurrentState().kid.action === "turn");
-  await settle(guest, -1);
-  await pressUntil(guest, ["ArrowRight"], () => Phaser.GAMES[0].state.getCurrentState().kid.action === "turn");
-  await settle(guest, 1);
+  for (const [key, face] of [["ArrowLeft", -1], ["ArrowRight", 1]]) {
+    await waitForBriefGhostPose(host, guest, { action: /^turn$/, face }, () =>
+      pressUntil(guest, [key], () => Phaser.GAMES[0].state.getCurrentState().kid.action === "turn"));
+    await settle(guest, face);
+  }
   await pressUntil(guest, ["ArrowUp"], () => /jump/.test(Phaser.GAMES[0].state.getCurrentState().kid.action));
   await settle(guest);
-  await pressUntil(guest, ["ArrowRight"], () => {
-    const { kid } = Phaser.GAMES[0].state.getCurrentState();
-    return kid.inFallDown;
-  });
+  await waitForBriefGhostPose(host, guest, { action: /land/ }, () =>
+    pressUntil(guest, ["ArrowRight"], () => {
+      const game = Phaser.GAMES[0];
+      return game.state.getCurrentState().kid.inFallDown || game.paused;
+    }));
   await settle(guest);
   await wait(250);
   guest.off("request", onRequest);
@@ -230,7 +265,6 @@ async function checkGhost(host, guest, allowInterpolation = false) {
     movementLagMs: summarize(movementLag),
     exchangeIntervalMs: summarize(exchanges.slice(1).map((time, index) => Math.round(time - exchanges[index])))
   }));
-  return interpolatedFrames;
 }
 
 async function spawnInRoom(page, room, location) {
@@ -252,6 +286,105 @@ async function captureGhostSweep(page) {
       } });
     }, { capture: true, once: true });
   });
+}
+
+async function checkGhostInterpolation(observer, runner, worker) {
+  await observer.waitForFunction(() => Boolean(window.ghostCanTraverse));
+  const sweep = await observer.evaluate(([from, to]) => {
+    const canTraverse = window.ghostCanTraverse;
+    const edge = { ...from, x: 289 };
+    const wall = { room: 20, x: 60, y: 140, face: -1, frame: "kid-15" };
+    return {
+      inside: canTraverse(from, to),
+      crossesEdge: canTraverse(edge, { ...edge, x: 292 }),
+      crossesWall: canTraverse(wall, { ...wall, x: 76 })
+    };
+  }, [interpolationFrom, interpolationTo]);
+  assert.deepEqual(sweep, { inside: true, crossesEdge: false, crossesWall: false });
+  await runner.route(ghostRequests, (route) => route.continue({
+    postData: { ...route.request().postDataJSON(), sample: null }
+  }));
+  const publisher = await runner.waitForRequest((request) => request.url().endsWith("/api/carrera/room/ghost"));
+  const authorization = (await publisher.allHeaders()).authorization;
+  assert(Boolean(authorization), "The fixture needs the local runner's seat");
+  const headers = { authorization, origin: new URL(publisher.url()).origin, "content-type": "application/json" };
+  const replies = [];
+  const expected = new Map();
+  let clock;
+  let failure;
+
+  async function publishBeforePoll(route) {
+    try {
+      const { raceId } = route.request().postDataJSON();
+      async function publish(sample) {
+        const response = await worker.dispatchFetch(publisher.url(), {
+          method: "POST", headers, body: JSON.stringify({ raceId, sample })
+        });
+        assert.equal(response.status, 200);
+        const { elapsedMs } = await response.json();
+        clock = { elapsedMs, receivedAt: performance.now() };
+      }
+      // Stage the fixture through the real Worker before the observer's HTTPS poll.
+      if (!clock) {
+        await publish(null);
+      }
+      // Advance the last Worker time from its receipt to avoid sending a future pose.
+      const observedMs = Math.floor(clock.elapsedMs + (performance.now() - clock.receivedAt));
+      const pose = expected.size % 2 === 0 ? interpolationFrom : interpolationTo;
+      const sequence = 10001 + expected.size;
+      await publish({ sequence, life: 1, observedMs, pose });
+      expected.set(sequence, pose);
+      await route.continue();
+    } catch (error) {
+      const detail = error instanceof assert.AssertionError ? error.message : "The local Worker did not deliver the fixture pose";
+      failure ??= new Error(detail);
+      await route.abort();
+    }
+  }
+
+  function record(response) {
+    if (response.ok() && response.url().endsWith("/api/carrera/room/ghost")) {
+      replies.push(response.json().catch(() => ({})));
+    }
+  }
+
+  observer.on("response", record);
+  await observer.route(ghostRequests, publishBeforePoll);
+  try {
+    const witness = await frame(observer).waitForFunction(([from, to]) => {
+      const game = Phaser.GAMES[0];
+      const { kid, level } = game.state.getCurrentState();
+      const { x: roomX, y: roomY } = level.rooms[from.room];
+      const ghost = game.world.children.find(({ name }) => name === "Carrera Ghost");
+      if (kid.room !== from.room || !ghost?.visible || !ghost.inCamera || !ghost.renderable || ghost.key !== "shadow" ||
+          ghost.frameName !== "shadow-151" || ghost.y - roomY * PrinceJS.ROOM_HEIGHT !== from.y) {
+        return false;
+      }
+      const x = ghost.x - roomX * PrinceJS.ROOM_WIDTH;
+      return x > from.x && x < to.x && x;
+    }, [interpolationFrom, interpolationTo], { timeout: 5000 });
+    if (failure) {
+      throw failure;
+    }
+    const observations = (await Promise.all(replies)).map(({ sample }) => sample)
+      .filter((sample) => expected.has(sample?.sequence));
+    assert(observations.length >= 2);
+    for (const { sequence, pose } of observations) {
+      assert.deepEqual(pose, expected.get(sequence));
+    }
+    console.log(JSON.stringify({
+      check: "ghost-https-interpolation", route: new URL(observer.url()).pathname, room: interpolationFrom.room,
+      endpoints: [interpolationFrom.x, interpolationTo.x], renderedX: await witness.jsonValue(),
+      replies: observations.length, maxAgeMs: Math.max(...observations.map(({ ageMs }) => ageMs)),
+      stepMs: observations.slice(1).map(({ observedMs }, index) => Math.round(observedMs - observations[index].observedMs)),
+      edgeBlocked: !sweep.crossesEdge, wallBlocked: !sweep.crossesWall
+    }));
+  } catch (error) {
+    throw failure ?? error;
+  } finally {
+    observer.off("response", record);
+    await observer.unroute(ghostRequests, publishBeforePoll);
+  }
 }
 
 async function checkGhostWallSweep(observer, runner) {
@@ -427,15 +560,11 @@ async function checkGhostJumps(host, guest, allowInterpolation = false) {
   await focusCanvas(guest);
   await recordPrinceAndGhost(guest);
   const jumpFrames = ["kid-78", "kid-79", "kid-81"];
-  for (let jump = 0; jump < 3; jump++) {
-    await pressUntil(guest, ["ArrowUp"], () => Phaser.GAMES[0].state.getCurrentState().kid.action === "jumpup");
+  for (const croppedFrame of jumpFrames) {
+    await waitForBriefGhostPose(host, guest, { croppedFrame }, () =>
+      pressUntil(guest, ["ArrowUp"], () => Phaser.GAMES[0].state.getCurrentState().kid.action === "jumpup"));
     await settle(guest);
     await waitForGhost(host, (await readScene(guest)).kid);
-    // The live exchange can skip a simulation tick. Collect all three poses across jumps.
-    if (await frame(host).evaluate((names) => names.every((name) =>
-      window.ghostTraces.ghost.some(({ pose }) => pose?.length === 5 && pose[3] === name)), jumpFrames)) {
-      break;
-    }
   }
   const [sourceTicks, ghostJump] = await Promise.all([
     frame(guest).evaluate(() => window.ghostTraces.prince),
@@ -486,11 +615,16 @@ async function checkRoomsAndStaleGhost(host, guest, guestName, hostName) {
   assert(!(await readScene(host)).hasPhysics);
 
   const location = (page, name, room) => page.getByText(`${name} · Habitación ${room}`, { exact: true });
-  let lastSample;
+  let lastRoomSevenRequest;
+  let replaying = false;
   await guest.route(ghostRequests, async (route) => {
-    const { sample } = route.request().postDataJSON();
-    if (sample?.pose?.room === 7) {
-      lastSample = sample;
+    const request = route.request();
+    const body = request.postDataJSON();
+    if (replaying) {
+      return route.continue({ postData: { ...body, sample: null } });
+    }
+    if (body.sample?.pose?.room === 7) {
+      lastRoomSevenRequest = request;
     }
     await route.continue();
   });
@@ -500,11 +634,13 @@ async function checkRoomsAndStaleGhost(host, guest, guestName, hostName) {
   await waitForGhost(host, null);
   assert.deepEqual((await readScene(host)).kid, hostStart.kid);
   assert.deepEqual((await readScene(host)).camera, hostStart.camera);
-  await guest.unroute(ghostRequests);
-
   // Repeating an actual old pose through the public API does not keep its location alive.
-  assert(lastSample);
-  let duplicates = 0;
+  assert(lastRoomSevenRequest);
+  const authorization = await lastRoomSevenRequest.headerValue("authorization");
+  assert(authorization);
+  const replayUrl = lastRoomSevenRequest.url();
+  const replayHeaders = { authorization, origin: new URL(replayUrl).origin };
+  const replayBody = lastRoomSevenRequest.postDataJSON();
   let lastHeartbeat;
   const observeHeartbeat = async (response) => {
     if (response.ok() && response.url().endsWith("/api/carrera/room")) {
@@ -512,19 +648,35 @@ async function checkRoomsAndStaleGhost(host, guest, guestName, hostName) {
     }
   };
   guest.on("response", observeHeartbeat);
-  await guest.route(ghostRequests, async (route) => {
-    const body = route.request().postDataJSON();
-    duplicates++;
-    await route.continue({ postData: { ...body, sample: lastSample } });
-  });
+  replaying = true;
   const signal = host.getByText("Señal intermitente", { exact: true });
   const replayStarted = performance.now();
   let staleAfterMs;
+  let duplicates;
   try {
-    await signal.waitFor({ timeout: 4000 });
-    staleAfterMs = Math.round(performance.now() - replayStarted);
+    // Schedule the fixture's replays independently of when Chromium exchanges live poses.
+    const completedReplays = Promise.all([0, 250, 500, 750, 1100].map(async (delay) => {
+      await wait(delay);
+      const reply = await guest.request.post(replayUrl, {
+        headers: replayHeaders,
+        data: replayBody,
+        maxRedirects: 0,
+        timeout: 1200 // Match Carrera's HTTPS request deadline.
+      });
+      try {
+        assert.equal(reply.status(), 200);
+        return performance.now() - replayStarted;
+      } finally {
+        await reply.dispose();
+      }
+    }));
+    const signalAt = signal.waitFor({ timeout: 4000 }).then(() => performance.now() - replayStarted);
+    const [signalElapsed, completedAt] = await Promise.all([signalAt, completedReplays]);
+    staleAfterMs = Math.round(signalElapsed);
+    duplicates = completedAt.filter((elapsed) => elapsed <= signalElapsed).length;
     assert(staleAfterMs >= 1300 && staleAfterMs < 3000);
     assert(duplicates > 3);
+    assert(completedAt.at(-1) <= signalElapsed, "The late replay must reach the server before the stale signal");
     assert(!(await location(host, guestName, 7).isVisible()));
     await waitForGhost(host, null);
     assert(lastHeartbeat.result.members.every(({ outcome }) => outcome === "racing"));
@@ -575,6 +727,6 @@ async function checkRoomsAndStaleGhost(host, guest, guestName, hostName) {
 }
 
 module.exports = {
-  captureGhostSweep, checkGhost, checkGhostJumps, checkGhostWallSweep, checkRoomsAndStaleGhost, readScene, recordPrinceAndGhost, settle,
-  spawnInRoom, waitForGhost
+  captureGhostSweep, checkGhost, checkGhostInterpolation, checkGhostJumps, checkGhostWallSweep,
+  checkRoomsAndStaleGhost, readScene, recordPrinceAndGhost, settle, spawnInRoom, waitForGhost
 };

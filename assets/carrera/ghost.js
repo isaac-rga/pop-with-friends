@@ -1,3 +1,4 @@
+import { validGhostSample } from "./ghost-sample.mjs";
 import { GHOST_FRESH_MS } from "./race-time.mjs";
 import { createGhostCapture } from "./ghost-capture.mjs";
 import { createGhostTimeline } from "./ghost-timeline.mjs";
@@ -6,7 +7,7 @@ import { createGhostTimeline } from "./ghost-timeline.mjs";
 const EXCHANGE_MS = 80;
 const UNCHANGED_POSE_MS = 320;
 
-export function createGhostExchange(frame, request, indicator, onIntermittent) {
+export function createGhostExchange(frame, request, indicator, onIntermittent, { direct, onDirectDrawn } = {}) {
   let raceId;
   let rival;
   let localRoom;
@@ -23,6 +24,12 @@ export function createGhostExchange(frame, request, indicator, onIntermittent) {
   let displayedPose;
   let timeline;
   let stopped = false;
+  let useDirect = false;
+  let validPose;
+
+  if (direct) {
+    frame.addEventListener("carrera:loaded", ({ detail }) => { validPose = detail; }, { once: true });
+  }
 
   function render() {
     const fresh = !stopped && performance.now() < expiresAt;
@@ -87,6 +94,20 @@ export function createGhostExchange(frame, request, indicator, onIntermittent) {
     }
   });
 
+  function observeClock(id, elapsedMs, sentAt, receivedAt) {
+    if (stopped || id !== raceId || !Number.isFinite(elapsedMs) || elapsedMs < 0) return;
+    // A trusted HTTPS reply bounds the true common departure.
+    latestRoomStart = Math.min(latestRoomStart, receivedAt - elapsedMs);
+    if (timeline) {
+      earliestRoomStart = Math.max(earliestRoomStart, sentAt - elapsedMs);
+      if (pendingLocalCut !== undefined) {
+        timeline.resetPath(pendingLocalCut - earliestRoomStart);
+        pendingLocalCut = undefined;
+      }
+    }
+    return true;
+  }
+
   async function exchange() {
     const sentAt = performance.now();
     let sample = null;
@@ -96,26 +117,15 @@ export function createGhostExchange(frame, request, indicator, onIntermittent) {
       const appearance = JSON.stringify([life, pose]);
       if (appearance !== lastSent?.appearance || sentAt - lastSent.at >= UNCHANGED_POSE_MS) {
         sample = observation;
-        lastSent = { at: sentAt, sequence, appearance };
+        if (!useDirect || direct.send(sample)) lastSent = { at: sentAt, sequence, appearance };
       }
     }
     try {
-      const reply = await request(raceId, sample);
-      const candidate = reply.sample;
-      if (!stopped && reply.raceId === raceId && Number.isFinite(reply.elapsedMs) && reply.elapsedMs >= 0) {
+      if (!useDirect) {
+        const reply = await request(raceId, sample);
         const receivedAt = performance.now();
-        // Elapsed time was sampled before receipt. Keep the closest observed upper
-        // bound on when Sala started so observations never become younger in transit.
-        latestRoomStart = Math.min(latestRoomStart, receivedAt - reply.elapsedMs);
-        if (timeline) {
-          // An in-flight observation can predate reentry. Use the earliest possible
-          // departure to exclude captures that may have happened before the cut.
-          earliestRoomStart = Math.max(earliestRoomStart, sentAt - reply.elapsedMs);
-          if (pendingLocalCut !== undefined) {
-            timeline.resetPath(pendingLocalCut - earliestRoomStart);
-            pendingLocalCut = undefined;
-          }
-        }
+        const validClock = observeClock(reply.raceId, reply.elapsedMs, sentAt, receivedAt);
+        const candidate = validClock && !useDirect ? reply.sample : null;
         if (candidate) {
           const { ageMs, ...observation } = candidate;
           // Count the whole round trip as elapsed, including the time after Sala sampled age.
@@ -155,7 +165,7 @@ export function createGhostExchange(frame, request, indicator, onIntermittent) {
           frame.dispatchEvent(new CustomEvent("carrera:ghost-sampler", {
             detail: (canTraverse) => {
               const now = performance.now();
-              return !stopped && localPresence?.alive
+              return !stopped && (!useDirect || direct.isOpen()) && localPresence?.alive
                 ? timeline.poseAt(now - latestRoomStart, now, localRoom, canTraverse) : null;
             }
           }));
@@ -163,6 +173,30 @@ export function createGhostExchange(frame, request, indicator, onIntermittent) {
         expireAt(performance.now() + GHOST_FRESH_MS);
         exchange();
       }
+    },
+    observeClock(id, elapsed, sentAt) {
+      observeClock(id, elapsed, sentAt, performance.now());
+    },
+    useDirect(enabled) {
+      if (enabled === useDirect || !timeline || stopped) return;
+      useDirect = enabled;
+      timeline = createGhostTimeline(raceId);
+      remoteSample = undefined;
+      lastSent = undefined;
+      frame.dispatchEvent(new CustomEvent("carrera:ghost-draw-reporter", { detail: enabled ? onDirectDrawn : null }));
+      expireAt(performance.now() + GHOST_FRESH_MS);
+      render();
+    },
+    receiveDirect(sample) {
+      const now = performance.now();
+      if (!useDirect || stopped || !validGhostSample(sample) ||
+          (sample.pose && !validPose?.(sample.pose)) || sample.observedMs > now - earliestRoomStart) return undefined;
+      const freshUntil = earliestRoomStart + sample.observedMs + GHOST_FRESH_MS;
+      if (!timeline.accept(raceId, sample, now, freshUntil)) return undefined;
+      remoteSample = sample;
+      expireAt(freshUntil);
+      render();
+      return freshUntil;
     },
     stop() {
       stopped = true;

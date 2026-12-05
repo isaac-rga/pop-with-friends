@@ -28,6 +28,10 @@ function lastContactAt(availableUntil) {
   return availableUntil - AVAILABILITY_MS;
 }
 
+export function raceConnectionExpiresAt(availableUntil) {
+  return lastContactAt(availableUntil) + RACE_AVAILABILITY_MS;
+}
+
 function recordMark(room, member, markMs) {
   if (!room.started) {
     throw new RoomError(409, "race_not_started", "La carrera todavía no arrancó.");
@@ -78,12 +82,13 @@ export class Rooms {
     return this.invitations.get(invitation);
   }
 
-  create(name, { interpolateGhost = false } = {}) {
+  create(name, { interpolateGhost = false, trialRoom = false } = {}) {
     name = displayName(name);
     const invitation = this.token(24);
     const room = {
       members: [], deadline: null, started: false, cancelled: false, revision: 0, closed: false,
-      ...(interpolateGhost ? { interpolateGhost: true } : {})
+      ...(interpolateGhost ? { interpolateGhost: true } : {}),
+      ...(trialRoom ? { trialRoom: true } : {})
     };
     this.invitations.set(invitation, room);
     return { invitation, ...this.addSeat(room, "host", name) };
@@ -246,6 +251,7 @@ export class Rooms {
     return {
       phase: started ? "started" : deadline !== null ? "countdown" : "waiting",
       ...(room.interpolateGhost ? { interpolateGhost: true } : {}),
+      ...(room.trialRoom ? { trialRoom: true } : {}),
       ...(deadline !== null && !started ? { remainingMs: deadline - now } : {}),
       ...(started ? { raceId: room.raceId, startedAtMs: deadline, elapsedMs: now - deadline, result: raceResult(room) } : {}),
       ...(room.timedOut ? { timedOut: true } : {}),
@@ -281,7 +287,7 @@ export class Rooms {
 
   expireConnections(room, now, raceEndsAt = Infinity) {
     for (const member of room.members) {
-      const expiresAt = room.started ? lastContactAt(member.availableUntil) + RACE_AVAILABILITY_MS : member.availableUntil;
+      const expiresAt = room.started ? raceConnectionExpiresAt(member.availableUntil) : member.availableUntil;
       if (member.connected && expiresAt <= now && expiresAt < raceEndsAt) {
         this.disconnect(room, member, expiresAt);
       }
