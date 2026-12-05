@@ -50,7 +50,7 @@ export function createGhostExchange(frame, request, indicator, onIntermittent, {
   }
 
   function render() {
-    const relayFresh = relay?.isOpen() && relaySample;
+    const relayFresh = relay?.hasFreshSample() && relaySample?.sequence >= boundarySequence;
     const fresh = !stopped && (relayFresh || performance.now() < expiresAt);
     const pose = fresh ? (relayFresh ? relaySample.pose : remoteSample?.pose) : undefined;
     let status = "";
@@ -195,7 +195,7 @@ export function createGhostExchange(frame, request, indicator, onIntermittent, {
           frame.dispatchEvent(new CustomEvent("carrera:ghost-sampler", {
             detail: (canTraverse) => {
               const now = performance.now();
-              const useRelay = relay?.isOpen() && relaySample;
+              const useRelay = relay?.hasFreshSample() && relaySample?.sequence >= boundarySequence;
               renderSource = useRelay ? "WSS" : "HTTPS";
               const selected = useRelay ? relayTimeline : timeline;
               const sample = useRelay ? relaySample : remoteSample;

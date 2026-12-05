@@ -124,7 +124,7 @@ export function createWebSocketGhost({ request, onState, onSample, onReset, onDi
         return false;
       }
     },
-    isOpen() {
+    hasFreshSample() {
       return !stopped && socket?.readyState === WebSocket.OPEN && performance.now() < freshUntil;
     },
     stop() {

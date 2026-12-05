@@ -36,9 +36,6 @@ Espacio privado de encuentro de dos jugadores, al que se entra por enlace y con 
 _Evitar_: habitación del palacio como sinónimo de sala.
 
 **Sala de prueba**:
-Sala de **Carrera** para dos asientos previamente invitados a un ensayo. La entrada informa de la posible exposición de IP y cada participante puede elegir jugar por HTTPS.
-
-**Sala de prueba**:
 Sala de **Carrera** para dos asientos previamente invitados a probar un comportamiento. Define el alcance de una prueba, no su transporte.
 
 **Cooperativo**:

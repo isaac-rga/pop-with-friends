@@ -170,7 +170,7 @@ async function checkTrialAdmission(browser, runtime) {
       assert(await ready(page).isDisabled());
       assert(await page.locator("#invitation-panel").isHidden());
       assert(await page.locator("#ghost-transport-mode").isVisible());
-      assert.equal(await page.locator("#ghost-transport-mode").textContent(), "HTTPS de respaldo");
+      assert.equal(await page.locator("#ghost-transport-mode").textContent(), "Sin pose visible");
       assert.equal(await page.getByRole("checkbox", { name: /WebRTC/ }).count(), 0);
       await page.unroute(map);
       await page.getByRole("button", { name: "Reintentar carga" }).click();

@@ -384,11 +384,11 @@ async function refresh() {
       watchRaceSignal(room);
     }
   } catch (error) {
-    relay?.stop();
     pendingReady = null;
     element("ready").disabled = true;
     if (["room_closed", "already_started", "not_a_member", "seat_unavailable"].includes(error.code)) {
       closed = true;
+      relay?.stop();
     }
     if (started || resultOnly) {
       if (closed) {
