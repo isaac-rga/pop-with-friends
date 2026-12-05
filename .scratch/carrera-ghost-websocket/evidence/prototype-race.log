@@ -1,0 +1,50 @@
+
+> prince-js@1.0.0 test:race:browser
+> node test/carrera-start-browser.cjs
+
+{"chromium":"156.0.8078.79","node":"v24.22.3"}
+{"check":"level-preload","route":"/","slowHostRecovered":true,"hostDocumentAssetAndMapRetried":true,"guestRetriedInSameRoom":true,"oneStartPerSeat":true}
+{"check":"ghost-motion","route":"/carrera.html","contexts":2,"observedFrames":55,"interpolatedFrames":0,"actions":["stand","step11","turn","highjump","hangdrop","startrun","running","stepfall","softland","stoop","standup"],"visibleGhostExpiredAndRecovered":true,"movementLagMs":{"median":210,"p95":319,"max":383},"exchangeIntervalMs":{"median":115,"p95":178,"max":199}}
+{"check":"ghost-motion","route":"/carrera.html","contexts":2,"observedFrames":36,"interpolatedFrames":0,"actions":["stand","step11","turn","highjump","hangdrop","startrun","running","stepfall","softland","stoop","standup"],"visibleGhostExpiredAndRecovered":true,"movementLagMs":{"median":264,"p95":430,"max":502},"exchangeIntervalMs":{"median":175,"p95":311,"max":333}}
+{"check":"ghost-rooms","route":"/carrera.html","contexts":2,"rooms":[20,7],"observerAndRunnerCrossedBothDirections":true,"isolatedCameraAndDoors":true,"staleAfterMs":1508,"duplicates":5,"heartbeatStillActive":true}
+{"check":"ghost-vertical-jump","route":"/carrera.html","croppedFrames":["kid-78","kid-79","kid-81"],"returnedToFullShadowFrame":true}
+{"check":"ghost-forward-jump","route":"/carrera.html","action":"standjump","drawnFrame":"shadow-18"}
+{"check":"ghost-frame-bounds","route":"/carrera.html","nativeFrame":"shadow-150","exactSilhouette":"kid-135r","cropCleared":true,"unknownFrameHidden":true}
+{"check":"rival-retry","contexts":2,"runner":"Invitado de prueba","deathToCountdownMs":9.900146484375,"retryMs":3019.89990234375,"clockAdvancesMs":[3000,4600],"observerMoved":true,"respawnObserved":true,"replays":28,"starts":[1,1]}
+{"check":"rival-retry","contexts":2,"runner":"Anfitrión de prueba","deathToCountdownMs":8,"retryMs":3114.5,"clockAdvancesMs":[3100,4900],"observerMoved":true,"respawnObserved":true,"replays":0,"starts":[1,1]}
+{"check":"race-signal","route":"/carrera.html","contexts":2,"isolatedFailure":true,"lostAcceptedReply":true,"lostRequests":10,"totalResponseSilence":true,"sameLevelAndClock":true,"recoveredCurrentGhost":true}
+{"check":"level-one-finish","route":"/carrera.html","mark":"Marca 01:08,0","reportedMs":68049.79928100001,"retry":true,"rivalRunning":true,"campaignTransitionBlocked":true}
+{"check":"shared-result","contexts":2,"sameResult":true,"winner":"host","marks":2}
+{"check":"silent-departure","route":"/carrera.html","contexts":2,"action":"navigation","provisionalThenTerminal":true,"recoveredPageRejected":true,"newTabRejected":true}
+{"check":"finish-then-leave","pendingMarkPreserved":true,"lateGhostReplyIgnored":true,"latePoseAgeMs":1705}
+{"check":"solo-level-one-exit","controls":true,"restarted":true,"advancedTo":2}
+{"check":"common-clock","contexts":2,"delayedStartResponseMs":600,"clockDifferenceMs":0,"pause":true,"restart":true,"backgroundAdvanceMs":1100}
+{"check":"first-world-tick","trial":1,"route":"/","deltaMs":105.86390450008912,"uncertaintyMs":2.0916104999778327,"upperMs":107.95551500006695,"initial":{"level":1,"room":1,"x":15,"y":56,"direction":1,"health":3,"sword":false,"strength":100,"minutes":60}}
+{"check":"first-world-tick","trial":2,"route":"/","deltaMs":134.92938750004396,"uncertaintyMs":0.9874234999879263,"upperMs":135.91681100003188,"initial":{"level":1,"room":1,"x":15,"y":56,"direction":1,"health":3,"sword":false,"strength":100,"minutes":60}}
+{"check":"first-world-tick","trial":3,"route":"/","deltaMs":30.539734000049066,"uncertaintyMs":0.8581729999859817,"upperMs":31.397907000035048,"initial":{"level":1,"room":1,"x":15,"y":56,"direction":1,"health":3,"sword":false,"strength":100,"minutes":60}}
+{"route":"/","failedMapBlocked":true,"bothRolesReload":true,"bothRolesHeartbeatExpiryAndRecovery":true,"rivalDisconnectedAndSoloContinues":true}
+{"check":"level-preload","route":"/pop-with-friends","slowHostRecovered":true,"hostDocumentAssetAndMapRetried":true,"guestRetriedInSameRoom":true,"oneStartPerSeat":true}
+{"check":"ghost-motion","route":"/pop-with-friends/carrera.html","contexts":2,"observedFrames":53,"interpolatedFrames":0,"actions":["stand","step11","turn","highjump","hangdrop","startrun","running","stepfall","softland","stoop","standup"],"visibleGhostExpiredAndRecovered":true,"movementLagMs":{"median":226,"p95":383,"max":449},"exchangeIntervalMs":{"median":112,"p95":293,"max":391}}
+{"check":"ghost-motion","route":"/pop-with-friends/carrera.html","contexts":2,"observedFrames":51,"interpolatedFrames":0,"actions":["stand","step11","turn","highjump","hangdrop","startrun","running","stepfall","freefall","softland","stoop","standup"],"visibleGhostExpiredAndRecovered":true,"movementLagMs":{"median":194,"p95":343,"max":391},"exchangeIntervalMs":{"median":114,"p95":179,"max":242}}
+{"check":"ghost-rooms","route":"/pop-with-friends/carrera.html","contexts":2,"rooms":[20,7],"observerAndRunnerCrossedBothDirections":true,"isolatedCameraAndDoors":true,"staleAfterMs":1831,"duplicates":5,"heartbeatStillActive":true}
+{"check":"ghost-vertical-jump","route":"/pop-with-friends/carrera.html","croppedFrames":["kid-78","kid-79","kid-81"],"returnedToFullShadowFrame":true}
+{"check":"ghost-forward-jump","route":"/pop-with-friends/carrera.html","action":"standjump","drawnFrame":"shadow-18"}
+{"check":"ghost-frame-bounds","route":"/pop-with-friends/carrera.html","nativeFrame":"shadow-150","exactSilhouette":"kid-135r","cropCleared":true,"unknownFrameHidden":true}
+{"check":"rival-retry","contexts":2,"runner":"Invitado de prueba","deathToCountdownMs":19.099853515625,"retryMs":3019,"clockAdvancesMs":[3000,4600],"observerMoved":true,"respawnObserved":true,"replays":26,"starts":[1,1]}
+{"check":"rival-retry","contexts":2,"runner":"Anfitrión de prueba","deathToCountdownMs":12.800048828125,"retryMs":3014,"clockAdvancesMs":[3000,4700],"observerMoved":true,"respawnObserved":true,"replays":0,"starts":[1,1]}
+{"check":"race-signal","route":"/pop-with-friends/carrera.html","contexts":2,"isolatedFailure":true,"lostAcceptedReply":true,"lostRequests":12,"totalResponseSilence":true,"sameLevelAndClock":true,"recoveredCurrentGhost":true}
+{"check":"level-one-finish","route":"/pop-with-friends/carrera.html","mark":"Marca 01:10,7","reportedMs":70713.61591499997,"retry":true,"rivalRunning":true,"campaignTransitionBlocked":true}
+{"check":"shared-result","contexts":2,"sameResult":true,"winner":"host","marks":2}
+{"check":"silent-departure","route":"/pop-with-friends/carrera.html","contexts":2,"action":"close","provisionalThenTerminal":true,"recoveredPageRejected":true,"newTabRejected":true}
+{"check":"finish-then-leave","pendingMarkPreserved":true,"lateGhostReplyIgnored":true,"latePoseAgeMs":879}
+{"check":"solo-level-one-exit","controls":true,"restarted":true,"advancedTo":2}
+{"check":"common-clock","contexts":2,"delayedStartResponseMs":600,"clockDifferenceMs":0,"pause":true,"restart":true,"backgroundAdvanceMs":900}
+{"check":"first-world-tick","trial":1,"route":"/pop-with-friends","deltaMs":69.03859999997076,"uncertaintyMs":1.6920410000020638,"upperMs":70.73064099997282,"initial":{"level":1,"room":1,"x":15,"y":56,"direction":1,"health":3,"sword":false,"strength":100,"minutes":60}}
+{"check":"first-world-tick","trial":2,"route":"/pop-with-friends","deltaMs":72.13255199999548,"uncertaintyMs":2.5985099999816157,"upperMs":74.7310619999771,"initial":{"level":1,"room":1,"x":15,"y":56,"direction":1,"health":3,"sword":false,"strength":100,"minutes":60}}
+{"check":"first-world-tick","trial":3,"route":"/pop-with-friends","deltaMs":126.23843699984718,"uncertaintyMs":1.5715760000166483,"upperMs":127.81001299986383,"initial":{"level":1,"room":1,"x":15,"y":56,"direction":1,"health":3,"sword":false,"strength":100,"minutes":60}}
+{"route":"/pop-with-friends","failedMapBlocked":true,"bothRolesReload":true,"bothRolesHeartbeatExpiryAndRecovery":true,"rivalDisconnectedAndSoloContinues":true}
+npm notice
+npm notice New major version of npm available! 11.19.1 -> 12.2.3
+npm notice Changelog: https://github.com/npm/cli/releases/tag/v12.2.3
+npm notice To update run: npm install -g npm@12.2.3
+npm notice

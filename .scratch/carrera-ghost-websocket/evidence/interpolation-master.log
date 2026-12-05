@@ -1,0 +1,7 @@
+{"chromium":"156.0.8078.79","node":"v24.22.3"}
+frame.waitForFunction: Timeout 5000ms exceeded.
+    at checkGhostInterpolation (/tmp/carrera-baseline/test/support/carrera-ghost.cjs:354:43)
+    at async /tmp/carrera-baseline/test/carrera-start-browser.cjs:636:5
+    at async pair (/tmp/carrera-baseline/test/carrera-start-browser.cjs:105:5)
+    at async checkSitesGhostInterpolation (/tmp/carrera-baseline/test/carrera-start-browser.cjs:634:3)
+    at async run (/tmp/carrera-baseline/test/carrera-start-browser.cjs:1327:11)

@@ -1,0 +1,49 @@
+
+> prince-js@1.0.0 test
+> node --test test/*.test.cjs
+
+✔ capture time is relative to the departure and missing observations leave a sequence gap (2.596907ms)
+✔ draws between real capture times using the observed frame, facing and crop (1.157078ms)
+✔ wrong-race, duplicate, late and invalid samples cannot refresh or reorder playback (0.442534ms)
+✔ Habitación and life changes or gaps draw the current observation without a connecting path (0.589467ms)
+✔ a local cut, blocked path, or expired endpoint skips playback through the old poses (0.644354ms)
+✔ returning to a Habitación never plays a path captured while the observer was away (0.35383ms)
+✔ host creates a room and reads it using a separate seat credential (100.998559ms)
+✔ guest joins via invitation and both independent credentials read the same two roles (25.675725ms)
+✔ simultaneous guests cannot claim a third seat (30.694567ms)
+✔ names are bounded text and the client cannot supply a role (21.330602ms)
+✔ invalid invitations and nonmembers cannot read room names or seat credentials (13.828918ms)
+✔ HTTP rejects foreign origins, forged hosts and unsupported or oversized input (11.609602ms)
+✔ prototype serves the real site under a prefix without exposing repository files (23.551854ms)
+✔ only a prepared member can mark Listo and one Listo leaves the room waiting (13.927861ms)
+✔ only the racing seats exchange the rival's observed pose while it is fresh (33.17677ms)
+✔ a delayed pose cannot replay an old Habitación or revive a previous life (77.797797ms)
+✔ exchanging Ghost samples cannot extend the session deadline (33.460305ms)
+✔ both Listo schedule one full three-second countdown and never start twice (22.282966ms)
+✔ invalidation cancels an active countdown and clears both Listo (13.845306ms)
+✔ a silent member whose heartbeat expires before the deadline cannot start (16.034703ms)
+✔ a Listo sent for a cancelled countdown must be explicitly renewed (17.086418ms)
+✔ only the recovery credential restores a guest seat within 60 seconds and resets both Listo (17.557758ms)
+✔ an expired guest seat is released, and an expired host closes the room (13.013139ms)
+✔ once started a room reports rival disconnection without allowing resume or another start (20.401228ms)
+✔ the room preserves the first local mark per seat and shares it only with participants (43.375372ms)
+✔ both seats receive the same stable tie at the displayed tenth (19.73224ms)
+✔ a departure before Meta leaves the result pending until the survivor crosses (26.310719ms)
+✔ silence makes both seats No terminó when neither crossed Meta (22.079963ms)
+✔ a same-page contact at 14.999 s renews from acceptance even when its response is lost (23.906443ms)
+✔ the ten-minute boundary keeps the last eligible Marca and rejects a late Meta (77.739118ms)
+✔ only the two authenticated keys in the same signaling scope can open each direction (60.411798ms)
+✔ signaling accepts data-channel SDP with host and STUN candidates only (7.380341ms)
+ℹ tests 32
+ℹ suites 0
+ℹ pass 32
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 885.989694
+npm notice
+npm notice New major version of npm available! 11.19.1 -> 12.2.3
+npm notice Changelog: https://github.com/npm/cli/releases/tag/v12.2.3
+npm notice To update run: npm install -g npm@12.2.3
+npm notice

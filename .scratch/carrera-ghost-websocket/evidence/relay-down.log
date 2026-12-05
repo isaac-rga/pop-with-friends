@@ -1,0 +1,186 @@
+GRANT host 200
+SOCKET host
+GRANT guest 200
+SOCKET_ERROR host HTTP Authentication failed; no valid credentials available
+CLOSED host
+host LOCAL_CLOSE 1006 
+SOCKET guest
+SOCKET_ERROR guest HTTP Authentication failed; no valid credentials available
+CLOSED guest
+guest LOCAL_CLOSE 1006 
+GRANT host 200
+SOCKET host
+OBSERVED 0 [
+  'Transporte dibujado HTTPS · pose visible\n' +
+    '\n' +
+    'Conectando WSS; respaldo HTTPS disponible\n' +
+    '\n' +
+    'Intervalo recibido: — · Cortes/reintentos: 1 · Envíos omitidos: 0\n' +
+    '\n' +
+    'Usar solo HTTPS',
+  'Transporte dibujado HTTPS · pose visible\n' +
+    '\n' +
+    'WSS sin conexión; respaldo HTTPS disponible\n' +
+    '\n' +
+    'Intervalo recibido: — · Cortes/reintentos: 1 · Envíos omitidos: 0\n' +
+    '\n' +
+    'Usar solo HTTPS'
+]
+SOCKET_ERROR host HTTP Authentication failed; no valid credentials available
+GRANT guest 200
+CLOSED host
+host LOCAL_CLOSE 1006 
+SOCKET guest
+SOCKET_ERROR guest HTTP Authentication failed; no valid credentials available
+CLOSED guest
+guest LOCAL_CLOSE 1006 
+OBSERVED 1 [
+  'Transporte dibujado HTTPS · pose visible\n' +
+    '\n' +
+    'WSS sin conexión; respaldo HTTPS disponible\n' +
+    '\n' +
+    'Intervalo recibido: — · Cortes/reintentos: 2 · Envíos omitidos: 0\n' +
+    '\n' +
+    'Usar solo HTTPS',
+  'Transporte dibujado HTTPS · pose visible\n' +
+    '\n' +
+    'WSS sin conexión; respaldo HTTPS disponible\n' +
+    '\n' +
+    'Intervalo recibido: — · Cortes/reintentos: 2 · Envíos omitidos: 0\n' +
+    '\n' +
+    'Usar solo HTTPS'
+]
+GRANT host 200
+SOCKET host
+GRANT guest 200
+SOCKET_ERROR host HTTP Authentication failed; no valid credentials available
+CLOSED host
+host LOCAL_CLOSE 1006 
+SOCKET guest
+SOCKET_ERROR guest HTTP Authentication failed; no valid credentials available
+CLOSED guest
+guest LOCAL_CLOSE 1006 
+OBSERVED 2 [
+  'Transporte dibujado HTTPS · pose visible\n' +
+    '\n' +
+    'WSS sin conexión; respaldo HTTPS disponible\n' +
+    '\n' +
+    'Intervalo recibido: — · Cortes/reintentos: 3 · Envíos omitidos: 0\n' +
+    '\n' +
+    'Usar solo HTTPS',
+  'Transporte dibujado HTTPS · pose visible\n' +
+    '\n' +
+    'WSS sin conexión; respaldo HTTPS disponible\n' +
+    '\n' +
+    'Intervalo recibido: — · Cortes/reintentos: 3 · Envíos omitidos: 0\n' +
+    '\n' +
+    'Usar solo HTTPS'
+]
+OBSERVED 3 [
+  'Transporte dibujado HTTPS · pose visible\n' +
+    '\n' +
+    'WSS sin conexión; respaldo HTTPS disponible\n' +
+    '\n' +
+    'Intervalo recibido: — · Cortes/reintentos: 3 · Envíos omitidos: 0\n' +
+    '\n' +
+    'Usar solo HTTPS',
+  'Transporte dibujado HTTPS · pose visible\n' +
+    '\n' +
+    'WSS sin conexión; respaldo HTTPS disponible\n' +
+    '\n' +
+    'Intervalo recibido: — · Cortes/reintentos: 3 · Envíos omitidos: 0\n' +
+    '\n' +
+    'Usar solo HTTPS'
+]
+BEFORE_OFFLINE [
+  {
+    transport: 'HTTPS · pose visible',
+    socket: 'WSS sin conexión; respaldo HTTPS disponible',
+    clock: '00:05,0'
+  },
+  {
+    transport: 'HTTPS · pose visible',
+    socket: 'WSS sin conexión; respaldo HTTPS disponible',
+    clock: '00:05,0'
+  }
+]
+GRANT host 200
+SOCKET host
+SOCKET_ERROR host WebSocket is closed before the connection is established.
+GRANT guest 200
+CLOSED host
+host LOCAL_CLOSE 1006 
+SOCKET guest
+SOCKET_ERROR guest HTTP Authentication failed; no valid credentials available
+CLOSED guest
+guest LOCAL_CLOSE 1006 
+GRANT host 200
+AFTER_TRANSIENT_NETWORK [
+  {
+    transport: 'HTTPS · pose visible',
+    socket: 'Conectando WSS; respaldo HTTPS disponible',
+    clock: '00:10,0'
+  },
+  {
+    transport: 'HTTPS · pose visible',
+    socket: 'WSS sin conexión; respaldo HTTPS disponible',
+    clock: '00:09,9'
+  }
+]
+SOCKET host
+GRANT guest 200
+SOCKET_ERROR host HTTP Authentication failed; no valid credentials available
+BEFORE_CUT [
+  {
+    transport: 'HTTPS · pose visible',
+    socket: 'Conectando WSS; respaldo HTTPS disponible',
+    clock: '00:10,3'
+  },
+  {
+    transport: 'HTTPS · pose visible',
+    socket: 'Conectando WSS; respaldo HTTPS disponible',
+    clock: '00:10,3'
+  }
+]
+CLOSED host
+host LOCAL_CLOSE 1006 
+SOCKET guest
+SOCKET_ERROR guest HTTP Authentication failed; no valid credentials available
+CLOSED guest
+guest LOCAL_CLOSE 1006 
+DURING_CUT [
+  {
+    transport: 'HTTPS · pose visible',
+    socket: 'WSS sin conexión; respaldo HTTPS disponible',
+    clock: '00:11,0'
+  },
+  {
+    transport: 'HTTPS · pose visible',
+    socket: 'WSS sin conexión; respaldo HTTPS disponible',
+    clock: '00:11,0'
+  }
+]
+RECOVERED [
+  {
+    transport: 'HTTPS · pose visible',
+    socket: 'WSS sin conexión; respaldo HTTPS disponible',
+    clock: '00:13,8'
+  },
+  {
+    transport: 'HTTPS · pose visible',
+    socket: 'WSS sin conexión; respaldo HTTPS disponible',
+    clock: '00:13,7'
+  }
+]
+FORCED_HTTPS [
+  {
+    transport: 'HTTPS · pose visible',
+    socket: 'WSS sin conexión; respaldo HTTPS disponible',
+    clock: '00:16,5'
+  },
+  {
+    transport: 'HTTPS · pose visible',
+    socket: 'WSS sin conexión; respaldo HTTPS disponible',
+    clock: '00:16,5'
+  }
+]

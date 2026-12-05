@@ -1,0 +1,234 @@
+GRANT guest 200
+GRANT host 200
+SOCKET guest
+SOCKET host
+GRANT host 200
+GRANT guest 200
+OBSERVED 0 [
+  'Transporte dibujado WSS · pose visible\n' +
+    '\n' +
+    'WSS conectado\n' +
+    '\n' +
+    'Intervalo recibido: 106 ms · Cortes/reintentos: 0 · Envíos omitidos: 4\n' +
+    '\n' +
+    'Ghost dibujado por WSS\n' +
+    '\n' +
+    'Usar solo HTTPS',
+  'Transporte dibujado WSS · pose visible\n' +
+    '\n' +
+    'WSS conectado\n' +
+    '\n' +
+    'Intervalo recibido: 416 ms · Cortes/reintentos: 0 · Envíos omitidos: 1\n' +
+    '\n' +
+    'Ghost dibujado por WSS\n' +
+    '\n' +
+    'Usar solo HTTPS'
+]
+GRANT host 200
+GRANT guest 200
+OBSERVED 1 [
+  'Transporte dibujado WSS · pose visible\n' +
+    '\n' +
+    'WSS conectado\n' +
+    '\n' +
+    'Intervalo recibido: 76 ms · Cortes/reintentos: 0 · Envíos omitidos: 6\n' +
+    '\n' +
+    'Ghost dibujado por WSS\n' +
+    '\n' +
+    'Usar solo HTTPS',
+  'Transporte dibujado WSS · pose visible\n' +
+    '\n' +
+    'WSS conectado\n' +
+    '\n' +
+    'Intervalo recibido: 138 ms · Cortes/reintentos: 0 · Envíos omitidos: 4\n' +
+    '\n' +
+    'Ghost dibujado por WSS\n' +
+    '\n' +
+    'Usar solo HTTPS'
+]
+GRANT host 200
+GRANT guest 200
+OBSERVED 2 [
+  'Transporte dibujado WSS · pose visible\n' +
+    '\n' +
+    'WSS conectado\n' +
+    '\n' +
+    'Intervalo recibido: 172 ms · Cortes/reintentos: 0 · Envíos omitidos: 9\n' +
+    '\n' +
+    'Ghost dibujado por WSS\n' +
+    '\n' +
+    'Usar solo HTTPS',
+  'Transporte dibujado WSS · pose visible\n' +
+    '\n' +
+    'WSS conectado\n' +
+    '\n' +
+    'Intervalo recibido: 88 ms · Cortes/reintentos: 0 · Envíos omitidos: 6\n' +
+    '\n' +
+    'Ghost dibujado por WSS\n' +
+    '\n' +
+    'Usar solo HTTPS'
+]
+GRANT host 200
+GRANT guest 200
+OBSERVED 3 [
+  'Transporte dibujado WSS · pose visible\n' +
+    '\n' +
+    'WSS conectado\n' +
+    '\n' +
+    'Intervalo recibido: 132 ms · Cortes/reintentos: 0 · Envíos omitidos: 12\n' +
+    '\n' +
+    'Ghost dibujado por WSS\n' +
+    '\n' +
+    'Usar solo HTTPS',
+  'Transporte dibujado WSS · pose visible\n' +
+    '\n' +
+    'WSS conectado\n' +
+    '\n' +
+    'Intervalo recibido: 149 ms · Cortes/reintentos: 0 · Envíos omitidos: 9\n' +
+    '\n' +
+    'Ghost dibujado por WSS\n' +
+    '\n' +
+    'Usar solo HTTPS'
+]
+BEFORE_OFFLINE [
+  {
+    transport: 'WSS · pose visible',
+    socket: 'WSS conectado',
+    clock: '00:04,9'
+  },
+  {
+    transport: 'WSS · pose visible',
+    socket: 'WSS conectado',
+    clock: '00:05,0'
+  }
+]
+GRANT guest 200
+CLOSED host
+host LOCAL_CLOSE 1005 
+CLOSED guest
+guest LOCAL_CLOSE 1005 
+GRANT guest 200
+GRANT host 200
+SOCKET host
+GRANT host 200
+SOCKET guest
+GRANT guest 200
+GRANT host 200
+GRANT guest 200
+AFTER_TRANSIENT_NETWORK [
+  {
+    transport: 'WSS · pose visible',
+    socket: 'WSS conectado',
+    clock: '00:09,8'
+  },
+  {
+    transport: 'WSS · pose visible',
+    socket: 'WSS conectado',
+    clock: '00:09,9'
+  }
+]
+BEFORE_CUT [
+  {
+    transport: 'WSS · pose visible',
+    socket: 'WSS conectado',
+    clock: '00:10,0'
+  },
+  {
+    transport: 'WSS · pose visible',
+    socket: 'WSS conectado',
+    clock: '00:10,0'
+  }
+]
+CLOSED host
+host LOCAL_CLOSE 1005 
+DURING_CUT [
+  {
+    transport: 'HTTPS · pose visible',
+    socket: 'WSS sin conexión; respaldo HTTPS disponible',
+    clock: '00:10,5'
+  },
+  {
+    transport: 'WSS · pose visible',
+    socket: 'WSS conectado',
+    clock: '00:10,4'
+  }
+]
+GRANT guest 200
+GRANT host 200
+SOCKET host
+GRANT host 200
+GRANT guest 200
+GRANT host 200
+GRANT guest 200
+RECOVERED [
+  {
+    transport: 'WSS · pose visible',
+    socket: 'WSS conectado',
+    clock: '00:13,2'
+  },
+  {
+    transport: 'WSS · pose visible',
+    socket: 'WSS conectado',
+    clock: '00:13,1'
+  }
+]
+GRANT host 200
+GRANT guest 200
+GRANT host 200
+GRANT guest 200
+CLOSED host
+host LOCAL_CLOSE 1005 
+FORCED_HTTPS [
+  {
+    transport: 'HTTPS · pose visible',
+    socket: 'WSS sin conexión; respaldo HTTPS disponible',
+    clock: '00:16,5'
+  },
+  {
+    transport: 'WSS · pose visible',
+    socket: 'WSS conectado',
+    clock: '00:16,5'
+  }
+]
+GRANT guest 200
+CLOSED guest
+guest LOCAL_CLOSE 1005 
+GRANT guest 200
+SOCKET guest
+GRANT guest 200
+GRANT guest 200
+CLOSED guest
+guest LOCAL_CLOSE 1005 
+GRANT guest 200
+SOCKET guest
+GRANT guest 200
+GRANT guest 200
+CLOSED guest
+guest LOCAL_CLOSE 1005 
+GRANT guest 200
+SOCKET guest
+GRANT guest 200
+CLOSED guest
+guest LOCAL_CLOSE 1005 
+RESULTS [
+  'Resultado de Carrera\n' +
+    '\n' +
+    'Ganó Dev host (Anfitrión).\n' +
+    '\n' +
+    'Dev host\n' +
+    'Anfitrión\n' +
+    '00:26,6\n' +
+    'Dev guest\n' +
+    'Invitado\n' +
+    '00:34,1',
+  'Resultado de Carrera\n' +
+    '\n' +
+    'Ganó Dev host (Anfitrión).\n' +
+    '\n' +
+    'Dev host\n' +
+    'Anfitrión\n' +
+    '00:26,6\n' +
+    'Dev guest\n' +
+    'Invitado\n' +
+    '00:34,1'
+]

@@ -1,0 +1,43 @@
+
+> prince-js@1.0.0 test:sites:worker
+> node --test test/carrera-sites-worker.cjs test/carrera-rtc-authority.cjs
+
+✔ both authenticated trial seats must register keys to get independent permissions from the live relay (11939.964209ms)
+✔ direct routes require the current HTTPS trial seats and explicit server configuration (14662.417129ms)
+✔ a missing signing secret or a non-origin relay setting keeps the new pilot routes closed (15636.81168ms)
+✔ losing only direct freshness closes both sockets while the HTTPS seats stay connected (9641.203253ms)
+✔ a lost revoke notification still closes HTTPS authority immediately and the relay lease actually expires (19365.090076ms)
+✔ a late arm response cannot issue a grant after the other seat revokes (11502.09179ms)
+✔ an arm redirect never follows the target and leaves the attempt terminal (6777.921175ms)
+✔ the first finish closes an established attempt even after the signaling sockets complete (8683.878245ms)
+✔ an HTTPS departure during signaling closes both relay sockets and preserves the survivor's finish (9643.577895ms)
+✔ the room expiry bounds both signed permissions and freshness (10458.744623ms)
+✔ the bound host provisions a fresh D1 trial for two clients and each invitation works once (4613.835578ms)
+✔ a fresh pair rotates only after the trial window and room expire, and retired invitations stay spent (7736.036418ms)
+▶ trial provisioning fails closed with absent, malformed or out-of-window bindings
+  ✔ missing guest hash (5455.534465ms)
+  ✔ invalid guest hash (5468.789694ms)
+  ✔ equal hashes (2952.416574ms)
+  ✔ malformed expiry (4569.17688ms)
+  ✔ expired binding (1650.169654ms)
+  ✔ expiry beyond 15 minutes (4367.09124ms)
+✔ trial provisioning fails closed with absent, malformed or out-of-window bindings (24467.864883ms)
+✔ only the preauthorized host can create one HTTPS trial room across two Workers (1907.205274ms)
+✔ the guest invitation claims its trial seat once and the reserved seat recovers independently (5160.839873ms)
+✔ migration preserves an existing room and trial admission fails closed without current authorization (4315.256385ms)
+✔ admission expiry leaves both seats able to start and finish on the HTTPS Worker (5297.956784ms)
+✔ two Workers share seat claims, starts, finish marks and expiration in D1 (15258.852011ms)
+✔ anonymous admissions share a rolling limit and never exceed the retained room cap (7492.406625ms)
+ℹ tests 25
+ℹ suites 0
+ℹ pass 25
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 119985.449207
+npm notice
+npm notice New major version of npm available! 11.19.1 -> 12.2.3
+npm notice Changelog: https://github.com/npm/cli/releases/tag/v12.2.3
+npm notice To update run: npm install -g npm@12.2.3
+npm notice

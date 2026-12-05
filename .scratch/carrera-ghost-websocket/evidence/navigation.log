@@ -1,0 +1,11 @@
+
+> prince-js@1.0.0 test:rooms:browser
+> node test/carrera-browser.cjs
+
+{"basePath":"/","independentContexts":3,"sharedRoom":true,"thirdRejected":true,"invalidRejected":true,"textNames":true,"mobileWidths":[390,320],"individualLevel":1,"individualDeathAndContinue":true,"gameResources":134,"errors":[]}
+{"basePath":"/pop-with-friends","independentContexts":3,"sharedRoom":true,"thirdRejected":true,"invalidRejected":true,"textNames":true,"mobileWidths":[390,320],"individualLevel":1,"individualDeathAndContinue":true,"gameResources":134,"errors":[]}
+npm notice
+npm notice New major version of npm available! 11.19.1 -> 12.2.3
+npm notice Changelog: https://github.com/npm/cli/releases/tag/v12.2.3
+npm notice To update run: npm install -g npm@12.2.3
+npm notice
