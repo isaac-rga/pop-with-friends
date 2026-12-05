@@ -1,5 +1,6 @@
 import { Rooms, RoomError, randomToken } from "../shared/rooms.mjs";
 import { reconcileDirect, transitionDirect } from "./direct-state.mjs";
+import { wssClaims } from "./wss-authority.mjs";
 
 // D1 is the only shared state. Each attempt hydrates a fresh room machine.
 const D1_NOW = "CAST(ROUND(unixepoch('subsec') * 1000) AS INTEGER)";
@@ -194,6 +195,15 @@ export class D1Rooms {
         throw new RoomError(403, "https_required", "Abre la sala de prueba por HTTPS.");
       }
       return room.snapshot(hash, action, details);
+    });
+  }
+
+  async wssPermission(token, raceId, site) {
+    const hash = await digest(token);
+    return this.change("seat", hash, 0, (rooms, row) => {
+      const room = rooms.state(row.id);
+      rooms.advance(room, row.now);
+      return wssClaims(room, room.members.find((seat) => seat.memberToken === hash), row, raceId, site);
     });
   }
 

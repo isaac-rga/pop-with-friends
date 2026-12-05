@@ -1,6 +1,6 @@
 import { createRoomClient } from "./transport.js";
 import { createGhostExchange } from "./ghost.js";
-import { createDirectGhost } from "./ghost-direct.mjs";
+import { createWebSocketGhost } from "./ghost-websocket.mjs";
 import { RACE_LIMIT_MS, RACE_SIGNAL_MS, formatRaceTime, roundMarkToTenths } from "./race-time.mjs";
 
 function readTrialLink() {
@@ -36,9 +36,9 @@ let visualIntermittent = false;
 let raceLimitTimer;
 let frame;
 let ghost;
-let direct;
-let directPhase = "fallback";
-let announcedDirect = false;
+let relay;
+let socketPhase = "fallback";
+let announcedWss = false;
 let role;
 let prepared = false;
 let levelLoadIssue = false;
@@ -116,7 +116,7 @@ function finishRace() {
     return;
   }
   markMs = sampleElapsedMs(performance.now());
-  direct?.stop();
+  relay?.stop();
   ghost.stop();
   element("race-time").hidden = true;
   showOwnMark(roundMarkToTenths(markMs));
@@ -129,7 +129,7 @@ function finishRace() {
 }
 
 function stopRace() {
-  direct?.stop();
+  relay?.stop();
   element("race-time").hidden = true;
   frame.inert = true;
   ghost.stop();
@@ -178,34 +178,36 @@ function watchRaceSignal(room) {
   }
 }
 
-function paintGhostTransport(drawn = false) {
-  const label = directPhase === "open" ? (drawn ? "WebRTC directo" : "Canal WebRTC abierto, sin pose visible") :
-    directPhase === "connecting" ? "Conectando por WebRTC" : "HTTPS de respaldo";
+function paintGhostTransport(source = null) {
+  const label = source ? `${source} · pose visible` : "Sin pose visible";
   const mode = element("ghost-transport-mode");
   if (mode.textContent !== label) mode.textContent = label;
-  if (directPhase === "open" && drawn && !announcedDirect) {
-    announcedDirect = true;
-    element("ghost-transport-announcement").textContent = label;
-  } else if (directPhase === "fallback") {
-    element("ghost-transport-announcement").textContent = label;
+  if (source === "WSS" && !announcedWss) {
+    announcedWss = true;
+    element("ghost-transport-announcement").textContent = "Ghost dibujado por WSS";
   }
 }
 
-function disableDirectControl() {
+function paintSocketState() {
+  element("ghost-socket-state").textContent = socketPhase === "open" ? "WSS conectado" :
+    socketPhase === "connecting" ? "Conectando WSS; respaldo HTTPS disponible" : "WSS sin conexión; respaldo HTTPS disponible";
+}
+
+function disableHttpsControl() {
   const control = element("ghost-https");
   if (document.activeElement === control) element("ghost-transport-status").focus();
   control.disabled = true;
 }
 
-function updateDirectGhost(room, sentAt) {
-  if (!direct || !started || !room.raceId) return;
-  if (markMs !== undefined || resultOnly || room.timedOut || room.members.some((member) => !member.connected || member.intermittent) ||
+function updateRelayGhost(room, sentAt) {
+  if (!relay || !started || !room.raceId) return;
+  if (markMs !== undefined || resultOnly || room.timedOut || room.members.some((member) => !member.connected) ||
       !room.result.members.every(({ outcome }) => outcome === "racing")) {
-    direct.stop();
+    relay.stop();
     return;
   }
   ghost.observeClock(room.raceId, room.elapsedMs, sentAt);
-  direct.watch(room.raceId, room.revision ?? 0);
+  relay.watch(room.raceId, room.revision ?? 0);
 }
 
 function renderRaceResult(room) {
@@ -377,12 +379,12 @@ async function refresh() {
     if (!leaving) {
       sampleClock(room, sentAt);
       render(room);
-      updateDirectGhost(room, sentAt);
+      updateRelayGhost(room, sentAt);
       element("connection").textContent = "";
       watchRaceSignal(room);
     }
   } catch (error) {
-    direct?.stop();
+    relay?.stop();
     pendingReady = null;
     element("ready").disabled = true;
     if (["room_closed", "already_started", "not_a_member", "seat_unavailable"].includes(error.code)) {
@@ -433,7 +435,7 @@ function preloadLevel() {
       visualIntermittent = intermittent;
       paintRaceSignal();
     }
-  }, direct ? { direct, onDirectDrawn: paintGhostTransport } : undefined);
+  }, relay ? { relay, onTransportDrawn: paintGhostTransport } : undefined);
   function showLoadIssue(message) {
     if (frame === loadingFrame && !leaving && !closed && !prepared) {
       levelLoadIssue = true;
@@ -504,21 +506,21 @@ function showRoom(result) {
     element("room-title").textContent = "Sala de prueba";
     element("trial-transport").hidden = false;
     const httpsOnly = window.history.state?.carreraTrialHttpsOnly === true;
-    if (result.room.directAvailable === true && httpsOnly) {
-      client.direct("opt-out", {}, { keepalive: true }).catch(() => {});
-    } else if (result.room.directAvailable === true) {
-      element("ghost-https").hidden = false;
-      direct = createDirectGhost({
-        role, request: client.direct,
-        onState(phase) {
-          directPhase = phase;
-          ghost.useDirect(phase === "open");
-          paintGhostTransport();
-          if (phase === "fallback") disableDirectControl();
-        },
-        onSample: (sample) => ghost.receiveDirect(sample)
-      });
-    }
+    element("ghost-https").hidden = httpsOnly;
+    relay = createWebSocketGhost({
+      request: client.wssPermission,
+      onState(phase) {
+        socketPhase = phase;
+        paintSocketState();
+      },
+      onSample: (sample) => ghost.receiveRelay(sample),
+      onReset: () => ghost?.resetRelay(),
+      onDiagnostics({ intervalMs, drops, skipped }) {
+        element("ghost-diagnostics").textContent = `Intervalo recibido: ${intervalMs === undefined ? "—" : Math.round(intervalMs) + " ms"} · Cortes/reintentos: ${drops} · Envíos omitidos: ${skipped}`;
+      }
+    });
+    if (httpsOnly) relay.stop();
+    paintSocketState();
     window.history.replaceState({ carreraTrialRole: result.role, ...(httpsOnly ? { carreraTrialHttpsOnly: true } : {}) }, "");
   } else if (role === "host") {
     const link = new URL("carrera.html", window.location.href);
@@ -557,8 +559,6 @@ if (trialAdmission !== undefined || trialRecovery) {
       ? "Elige un nombre para crear la sala de prueba."
       : "Cuando el anfitrión cree la sala de prueba, elige un nombre para tomar tu asiento.";
     element("submit").textContent = isHost ? "Crear sala de prueba" : "Entrar a la sala de prueba";
-    element("trial-ip-note").hidden = false;
-    element("submit").setAttribute("aria-describedby", "trial-ip-note");
   } else {
     element("entry").hidden = true;
     if (trialRecovery && client.canResume(null)) {
@@ -600,8 +600,8 @@ element("entry-form").addEventListener("submit", async (event) => {
 });
 
 element("ghost-https").addEventListener("click", () => {
-  direct.optOut();
-  disableDirectControl();
+  relay.optOut();
+  disableHttpsControl();
   window.history.replaceState({ ...window.history.state, carreraTrialHttpsOnly: true }, "");
 });
 
@@ -626,7 +626,7 @@ window.addEventListener("pagehide", () => {
   window.clearTimeout(timer);
   window.clearTimeout(signalTimer);
   window.clearTimeout(raceLimitTimer);
-  direct?.stop();
+  relay?.stop();
   ghost?.stop();
   if (frame && !resultOnly) {
     // Keep a just-recorded mark even if departure overtakes its regular report.

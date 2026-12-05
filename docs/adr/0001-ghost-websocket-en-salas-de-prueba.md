@@ -1,0 +1,5 @@
+# Ghost por WSS en Salas de prueba
+
+Decisión de diseño acordada, pendiente de validación conjunta y de publicación: sustituir WebRTC por WSS para el Ghost de las Salas de prueba, con interpolación y HTTPS como respaldo automático. El relé de Cloudflare evita negociar conexiones entre pares y permite evaluar una entrega más regular; a cambio, TLS termina allí, el relé puede leer las poses y su disponibilidad condiciona ese transporte. No persiste poses, no intercambia direcciones IP entre jugadores y no requiere TURN ni cifrado adicional sobre WSS.
+
+HTTPS conserva la autoridad de la Sala, la salida, el Cronómetro, la Meta, las Marcas y el Resultado. WSS se selecciona para el dibujo solo después de recibir muestras válidas y recientes. Las Salas ordinarias conservan HTTPS. El release que active este piloto debe retirar WebRTC; el ticket 01 prepara la sustitución local, el 02 completa la retirada y el 03 valida con Isaac y Coco antes de automatizar lo observado. Este ADR no afirma que la decisión esté desplegada ni autoriza su publicación.

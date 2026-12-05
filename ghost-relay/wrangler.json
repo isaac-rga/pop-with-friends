@@ -1,0 +1,16 @@
+{
+  "name": "carrera-ghost-relay",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-07-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "send_metrics": false,
+  "observability": {
+    "enabled": false,
+    "logs": { "enabled": false, "invocation_logs": false },
+    "traces": { "enabled": false },
+    "issues": { "enabled": false }
+  },
+  "durable_objects": { "bindings": [{ "name": "GHOSTS", "class_name": "GhostRelay" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["GhostRelay"] }]
+}

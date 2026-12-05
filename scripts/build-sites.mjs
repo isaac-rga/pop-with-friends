@@ -92,9 +92,14 @@ const worker = [
     'import { RoomError } from "../shared/rooms.mjs";',
     'import { directResponse } from "./direct-state.mjs";'
   ]),
+  await source("sites/wss-authority.mjs", [
+    'import { RoomError, raceConnectionExpiresAt } from "../shared/rooms.mjs";',
+    'import { RACE_LIMIT_MS } from "../assets/carrera/race-time.mjs";'
+  ]),
   await source("sites/d1-rooms.mjs", [
     'import { Rooms, RoomError, randomToken } from "../shared/rooms.mjs";',
-    'import { reconcileDirect, transitionDirect } from "./direct-state.mjs";'
+    'import { reconcileDirect, transitionDirect } from "./direct-state.mjs";',
+    'import { wssClaims } from "./wss-authority.mjs";'
   ]),
   `const roomsBinding = ${JSON.stringify(manifest.d1)};`,
   `const assets = ${JSON.stringify(assets)};`,
@@ -102,6 +107,7 @@ const worker = [
     'import { RoomError } from "../shared/rooms.mjs";',
     'import { D1Rooms } from "./d1-rooms.mjs";',
     'import { RtcAuthority } from "./rtc-authority.mjs";',
+    'import { WssAuthority } from "./wss-authority.mjs";',
     'import { assets, roomsBinding } from "./build-inputs.mjs";'
   ])
 ].join("\n");

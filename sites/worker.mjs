@@ -1,6 +1,7 @@
 import { RoomError } from "../shared/rooms.mjs";
 import { D1Rooms } from "./d1-rooms.mjs";
 import { RtcAuthority } from "./rtc-authority.mjs";
+import { WssAuthority } from "./wss-authority.mjs";
 // The build supplies this generated module and inlines its bytes into the Worker.
 import { assets, roomsBinding } from "./build-inputs.mjs";
 
@@ -72,6 +73,17 @@ async function api(request, url, env, context) {
   const secure = url.protocol === "https:";
   if (route.startsWith("trial/") && !secure) {
     throw new RoomError(403, "https_required", "Abre la sala de prueba por HTTPS.");
+  }
+
+  if (method === "POST" && route === "room/wss/permission") {
+    if (!secure) throw new RoomError(403, "https_required", "Abre la sala de prueba por HTTPS.");
+    if (!token) throw new RoomError(401, "not_a_member", "No tienes un asiento en esta sala.");
+    if (url.search || url.href.endsWith("?")) throw new RoomError(400, "invalid_request", "Solicitud no válida.");
+    const { raceId } = await readBody(request, ["raceId"]);
+    if (typeof raceId !== "string" || !/^[A-Za-z0-9_-]{22}$/.test(raceId)) {
+      throw new RoomError(400, "invalid_request", "Solicitud no válida.");
+    }
+    return json(await new WssAuthority(env).permission(rooms, token, raceId, url.origin));
   }
 
   const direct = /^room\/direct\/(register|consent|opt-out|status|permission|connected)$/.exec(route)?.[1];

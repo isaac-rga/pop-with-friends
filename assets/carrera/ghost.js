@@ -1,4 +1,4 @@
-import { validGhostSample } from "./ghost-sample.mjs";
+import { advancesGhostSample, validGhostSample } from "./ghost-sample.mjs";
 import { GHOST_FRESH_MS } from "./race-time.mjs";
 import { createGhostCapture } from "./ghost-capture.mjs";
 import { createGhostTimeline } from "./ghost-timeline.mjs";
@@ -7,7 +7,7 @@ import { createGhostTimeline } from "./ghost-timeline.mjs";
 const EXCHANGE_MS = 80;
 const UNCHANGED_POSE_MS = 320;
 
-export function createGhostExchange(frame, request, indicator, onIntermittent, { direct, onDirectDrawn } = {}) {
+export function createGhostExchange(frame, request, indicator, onIntermittent, { direct, onDirectDrawn, relay, onTransportDrawn } = {}) {
   let raceId;
   let rival;
   let localRoom;
@@ -20,20 +20,39 @@ export function createGhostExchange(frame, request, indicator, onIntermittent, {
   let remoteSample;
   let expiresAt;
   let exchangeTimer;
+  let relayTimer;
   let expiryTimer;
   let displayedPose;
   let timeline;
   let stopped = false;
   let useDirect = false;
   let validPose;
+  let relayTimeline;
+  let relaySample;
+  let renderSource;
+  let newestSample;
+  let boundarySequence = 0;
+  let previousSource;
 
-  if (direct) {
+  function observeSample(sample) {
+    if (!advancesGhostSample(newestSample, sample)) return;
+    if (newestSample && (newestSample.life !== sample.life ||
+        newestSample.pose?.room !== sample.pose?.room || Boolean(newestSample.pose) !== Boolean(sample.pose))) {
+      boundarySequence = sample.sequence;
+      timeline?.resetPath();
+      relayTimeline?.resetPath();
+    }
+    newestSample = sample;
+  }
+
+  if (direct || relay) {
     frame.addEventListener("carrera:loaded", ({ detail }) => { validPose = detail; }, { once: true });
   }
 
   function render() {
-    const fresh = !stopped && performance.now() < expiresAt;
-    const pose = fresh ? remoteSample?.pose : undefined;
+    const relayFresh = relay?.isOpen() && relaySample;
+    const fresh = !stopped && (relayFresh || performance.now() < expiresAt);
+    const pose = fresh ? (relayFresh ? relaySample.pose : remoteSample?.pose) : undefined;
     let status = "";
     if (pose === null) {
       status = `${rival.name} reintentando`;
@@ -47,6 +66,7 @@ export function createGhostExchange(frame, request, indicator, onIntermittent, {
     if (timeline) {
       if (!fresh) {
         timeline.resetPath();
+        relayTimeline?.resetPath();
       }
     } else {
       const visible = pose && pose.room === localRoom ? pose : null;
@@ -83,9 +103,11 @@ export function createGhostExchange(frame, request, indicator, onIntermittent, {
       localPresence = { life, alive };
       if (Number.isFinite(earliestRoomStart)) {
         timeline.resetPath(capturedAt - earliestRoomStart);
+        relayTimeline?.resetPath(capturedAt - earliestRoomStart);
       } else {
         pendingLocalCut = capturedAt;
         timeline.resetPath();
+        relayTimeline?.resetPath();
       }
     }
     if (room !== localRoom) {
@@ -102,6 +124,7 @@ export function createGhostExchange(frame, request, indicator, onIntermittent, {
       earliestRoomStart = Math.max(earliestRoomStart, sentAt - elapsedMs);
       if (pendingLocalCut !== undefined) {
         timeline.resetPath(pendingLocalCut - earliestRoomStart);
+        relayTimeline?.resetPath(pendingLocalCut - earliestRoomStart);
         pendingLocalCut = undefined;
       }
     }
@@ -136,6 +159,7 @@ export function createGhostExchange(frame, request, indicator, onIntermittent, {
             : candidate.sequence > (remoteSample?.sequence ?? 0) && candidate.life >= (remoteSample?.life ?? 0);
           if (accepted) {
             remoteSample = candidate;
+            if (relay) observeSample(candidate);
             expireAt(freshUntil);
             render();
           }
@@ -162,16 +186,37 @@ export function createGhostExchange(frame, request, indicator, onIntermittent, {
         capture = createGhostCapture({ legacy: !interpolate });
         if (interpolate) {
           timeline = createGhostTimeline(raceId);
+          if (relay) {
+            relayTimeline = createGhostTimeline(raceId);
+            frame.dispatchEvent(new CustomEvent("carrera:ghost-draw-reporter", {
+              detail: (visible) => onTransportDrawn?.(visible ? renderSource : null)
+            }));
+          }
           frame.dispatchEvent(new CustomEvent("carrera:ghost-sampler", {
             detail: (canTraverse) => {
               const now = performance.now();
-              return !stopped && (!useDirect || direct.isOpen()) && localPresence?.alive
-                ? timeline.poseAt(now - latestRoomStart, now, localRoom, canTraverse) : null;
+              const useRelay = relay?.isOpen() && relaySample;
+              renderSource = useRelay ? "WSS" : "HTTPS";
+              const selected = useRelay ? relayTimeline : timeline;
+              const sample = useRelay ? relaySample : remoteSample;
+              if (relay && renderSource !== previousSource) {
+                selected.resetPath(now - earliestRoomStart);
+                previousSource = renderSource;
+              }
+              return !stopped && (!useDirect || direct.isOpen()) && localPresence?.alive &&
+                  (!relay || (sample && sample.sequence >= boundarySequence))
+                ? selected.poseAt(now - latestRoomStart, now, localRoom, canTraverse) : null;
             }
           }));
         }
         expireAt(performance.now() + GHOST_FRESH_MS);
         exchange();
+        if (relay) {
+          relayTimer = window.setInterval(() => {
+            const sample = capture.sample(latestRoomStart);
+            if (sample) relay.send(sample);
+          }, EXCHANGE_MS);
+        }
       }
     },
     observeClock(id, elapsed, sentAt) {
@@ -187,6 +232,23 @@ export function createGhostExchange(frame, request, indicator, onIntermittent, {
       expireAt(performance.now() + GHOST_FRESH_MS);
       render();
     },
+    resetRelay() {
+      if (raceId && !stopped) relayTimeline = createGhostTimeline(raceId);
+      relaySample = undefined;
+      render();
+    },
+    receiveRelay(sample) {
+      const now = performance.now();
+      if (!relayTimeline || stopped || !validGhostSample(sample) ||
+          (sample.pose && !validPose?.(sample.pose)) || sample.observedMs > now - earliestRoomStart ||
+          !advancesGhostSample(relaySample, sample) ||
+          (newestSample && sample.sequence < newestSample.sequence)) return undefined;
+      const freshUntil = earliestRoomStart + sample.observedMs + GHOST_FRESH_MS;
+      if (!relayTimeline.accept(raceId, sample, now, freshUntil)) return undefined;
+      relaySample = sample;
+      observeSample(sample);
+      return freshUntil;
+    },
     receiveDirect(sample) {
       const now = performance.now();
       if (!useDirect || stopped || !validGhostSample(sample) ||
@@ -201,7 +263,9 @@ export function createGhostExchange(frame, request, indicator, onIntermittent, {
     stop() {
       stopped = true;
       window.clearTimeout(exchangeTimer);
+      window.clearInterval(relayTimer);
       window.clearTimeout(expiryTimer);
+      onTransportDrawn?.(null);
       render();
     }
   };

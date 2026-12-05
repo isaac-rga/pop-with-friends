@@ -148,6 +148,9 @@ export function createRoomClient({ trialRole } = {}) {
     direct(action, body, options) {
       return request("room/direct/" + action, { method: "POST", body, timeoutMs: action === "permission" ? 1800 : 1200, ...options });
     },
+    wssPermission(raceId) {
+      return request("room/wss/permission", { method: "POST", body: { raceId } });
+    },
     exchangeGhost(raceId, sample) {
       return request("room/ghost", { method: "POST", body: { raceId, sample } });
     },

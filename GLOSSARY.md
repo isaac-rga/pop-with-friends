@@ -38,5 +38,8 @@ _Evitar_: habitación del palacio como sinónimo de sala.
 **Sala de prueba**:
 Sala de **Carrera** para dos asientos previamente invitados a un ensayo. La entrada informa de la posible exposición de IP y cada participante puede elegir jugar por HTTPS.
 
+**Sala de prueba**:
+Sala de **Carrera** para dos asientos previamente invitados a probar un comportamiento. Define el alcance de una prueba, no su transporte.
+
 **Cooperativo**:
 Modo en el que dos personajes interactúan en un mundo compartido para superar un reto juntos. Su primera entrega prevista es una habitación con interruptor, puerta, trampa y salida.
