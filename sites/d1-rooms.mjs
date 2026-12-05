@@ -45,12 +45,13 @@ async function digest(token) {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-function prepareTrialProvision(database, hostHash, { host, guest, expiry } = {}) {
-  if (host !== hostHash || guest === host || typeof guest !== "string" || !/^[0-9a-f]{64}$/.test(guest) ||
-      typeof expiry !== "string" || !/^[1-9][0-9]{0,15}$/.test(expiry)) {
+function prepareTrialProvision(database, presentedHostHash, { hostInvitationHash, guestInvitationHash, expiresAtMs } = {}) {
+  if (hostInvitationHash !== presentedHostHash || guestInvitationHash === hostInvitationHash ||
+      typeof guestInvitationHash !== "string" || !/^[0-9a-f]{64}$/.test(guestInvitationHash) ||
+      typeof expiresAtMs !== "string" || !/^[1-9][0-9]{0,15}$/.test(expiresAtMs)) {
     return;
   }
-  const expiresAt = Number(expiry);
+  const expiresAt = Number(expiresAtMs);
   if (!Number.isSafeInteger(expiresAt)) return;
   return database.prepare(`
     INSERT INTO carrera_trial_admission (slot, host_invitation, guest_invitation, expires_at)
@@ -63,7 +64,7 @@ function prepareTrialProvision(database, hostHash, { host, guest, expiry } = {})
     WHERE carrera_trial_admission.expires_at <= ${D1_NOW}
       AND carrera_trial_admission.host_invitation NOT IN (?1, ?2)
       AND carrera_trial_admission.guest_invitation NOT IN (?1, ?2)
-  `).bind(hostHash, guest, expiresAt, TRIAL_ADMISSION_MAX_MS);
+  `).bind(presentedHostHash, guestInvitationHash, expiresAt, TRIAL_ADMISSION_MAX_MS);
 }
 
 async function issue(count, recoveryHash) {
@@ -117,7 +118,9 @@ export class D1Rooms {
     const roomState = rooms.state(id);
     if (trial?.directEntry) roomState.members[0].directEntry = true;
     const state = JSON.stringify(roomState);
+    const provision = trialRoom ? prepareTrialProvision(this.database, admission, trial.provision) : undefined;
     const statements = [
+      ...(provision ? [provision] : []),
       trialRoom ? this.database.prepare(`
         DELETE FROM carrera_rooms WHERE expires_at <= ${D1_NOW} AND ${TRIAL_ROOM} AND EXISTS (${TRIAL_HOST})
       `).bind(admission) : this.expiredRooms(),
@@ -131,9 +134,8 @@ export class D1Rooms {
         ...(trialRoom ? [admission] : [ROOM_LIMIT, CREATION_WINDOW_SECONDS * 1000, CREATION_LIMIT])
       )
     ];
+    const roomInsertIndex = statements.length - 1;
     if (trialRoom) {
-      const provision = prepareTrialProvision(this.database, admission, trial.provision);
-      if (provision) statements.unshift(provision);
       // Only the transaction that inserted this room can consume the host invitation.
       statements.push(this.database.prepare(`
         UPDATE carrera_trial_admission SET room_id = ?
@@ -142,11 +144,12 @@ export class D1Rooms {
     } else {
       statements.push(this.database.prepare(`SELECT count(*) AS retained FROM carrera_rooms WHERE ${ORDINARY_ROOM}`));
     }
-    const [, inserted, capacity] = (await this.database.batch(statements)).slice(-3);
-    if (inserted.meta.changes !== 1) {
+    const results = await this.database.batch(statements);
+    if (results[roomInsertIndex].meta.changes !== 1) {
       if (trialRoom) {
         throw invalidInvitation();
       }
+      const capacity = results[roomInsertIndex + 1];
       if (capacity.results[0].retained >= ROOM_LIMIT) {
         throw new RoomError(503, "rooms_full", "No se pueden crear más salas ahora.");
       }

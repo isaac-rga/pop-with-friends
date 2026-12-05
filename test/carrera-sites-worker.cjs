@@ -30,7 +30,7 @@ function redeemTrial(worker, base, role, invitation, options) {
 
 test("the bound host provisions a fresh D1 trial for two clients and each invitation works once", async (t) => {
   const { host, guest, bindings } = trialConfiguration();
-  const { mf, base, close } = await openRuntime({ dual: true, https: true, bindings });
+  const { mf, db, base, close } = await openRuntime({ dual: true, https: true, bindings });
   t.after(close);
   const a = await mf.getWorker("first");
   const b = await mf.getWorker("second");
@@ -39,12 +39,21 @@ test("the bound host provisions a fresh D1 trial for two clients and each invita
   assert.equal((await redeemTrial(a, base, "host", "x".repeat(32))).status, 404);
   assert.equal((await redeemTrial(a, base, "host", host, { origin: "https://outside.example" })).status, 403);
   assert.equal((await redeemTrial(a, base.replace("https:", "http:"), "host", host)).status, 403);
+  const admission = () => db.prepare(`
+    SELECT host_invitation, guest_invitation, expires_at FROM carrera_trial_admission
+  `).first();
+  assert.equal(await admission(), null);
 
   const hostClaims = await Promise.all([a, b].map((worker) => redeemTrial(worker, base, "host", host)));
   assert.deepEqual(hostClaims.map(({ status }) => status).sort(), [201, 404]);
   const hostSeat = await hostClaims.find(({ ok }) => ok).json();
   assert.equal(hostSeat.role, "host");
   assert.equal(hostSeat.room.trialRoom, true);
+  assert.deepEqual(await admission(), {
+    host_invitation: bindings.CARRERA_TRIAL_HOST_INVITATION_SHA256,
+    guest_invitation: bindings.CARRERA_TRIAL_GUEST_INVITATION_SHA256,
+    expires_at: Number(bindings.CARRERA_TRIAL_EXPIRES_AT_MS)
+  });
 
   const guestClaims = await Promise.all([b, a].map((worker) => redeemTrial(worker, base, "guest", guest)));
   assert.deepEqual(guestClaims.map(({ status }) => status).sort(), [201, 404]);
@@ -62,8 +71,15 @@ test("the bound host provisions a fresh D1 trial for two clients and each invita
 test("a fresh pair rotates only after the trial window and room expire, and retired invitations stay spent", async (t) => {
   const first = trialConfiguration();
   const next = trialConfiguration();
+  const mixed = trialConfiguration();
   const { mf, db, base, close } = await openRuntime({
-    dual: true, https: true, bindings: first.bindings, secondBindings: next.bindings
+    https: true, bindings: first.bindings, additionalBindings: {
+      second: next.bindings,
+      mixed: {
+        ...mixed.bindings,
+        CARRERA_TRIAL_HOST_INVITATION_SHA256: first.bindings.CARRERA_TRIAL_GUEST_INVITATION_SHA256
+      }
+    }
   });
   t.after(close);
   const a = await mf.getWorker("first");
@@ -96,6 +112,8 @@ test("a fresh pair rotates only after the trial window and room expire, and reti
   await setAdmissionExpiry(1);
   await expireTrialRooms();
   assert.equal((await redeemTrial(a, base, "host", first.host)).status, 404);
+  const mixedWorker = await mf.getWorker("mixed");
+  assert.equal((await redeemTrial(mixedWorker, base, "host", first.guest)).status, 404);
   assert.equal((await roomRequest(b, base, "room", { token: ordinary.memberToken })).status, 200);
 });
 
@@ -114,13 +132,14 @@ test("trial provisioning fails closed with absent, malformed or out-of-window bi
   ];
   for (const [name, settings] of configurations) {
     await t.test(name, async () => {
-      const { mf, base, close } = await openRuntime({ https: true, bindings: settings });
+      const { mf, db, base, close } = await openRuntime({ https: true, bindings: settings });
       try {
         const worker = await mf.getWorker("first");
         const response = await redeemTrial(worker, base, "host", host);
         assert.equal(response.status, 404);
         assert.equal((await response.json()).code, "invalid_invitation");
         assert.equal((await redeemTrial(worker, base, "guest", guest)).status, 404);
+        assert.equal(await db.prepare("SELECT slot FROM carrera_trial_admission").first(), null);
       } finally {
         await close();
       }

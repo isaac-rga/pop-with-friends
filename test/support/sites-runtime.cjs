@@ -10,7 +10,7 @@ const sitesChromiumArgs = [
 ];
 
 async function openRuntime({ dual = false, https = false, beforeTrialMigration,
-  bindings, secondBindings = bindings, outboundService, port, extraWorkers = [] } = {}) {
+  bindings, additionalBindings = {}, outboundService, port, extraWorkers = [] } = {}) {
   const root = path.resolve(__dirname, "../..");
   const output = path.join(root, "dist");
   const manifest = JSON.parse(await readFile(path.join(output, ".openai/hosting.json"), "utf8"));
@@ -20,15 +20,16 @@ async function openRuntime({ dual = false, https = false, beforeTrialMigration,
     scriptPath: path.join(output, "server/index.js"),
     compatibilityDate: "2026-07-01",
     d1Databases: { [binding]: "carrera-tests" },
-    bindings,
     outboundService
   };
+  const workerBindings = { first: bindings, ...(dual ? { second: bindings } : {}), ...additionalBindings };
+  const siteWorkers = Object.entries(workerBindings).map(([name, bindings]) => ({ ...options, name, bindings }));
   const mf = new Miniflare({
     host: "127.0.0.1",
     port,
     https,
     log: new Log(LogLevel.NONE),
-    workers: [{ ...options, name: "first" }, ...(dual ? [{ ...options, name: "second", bindings: secondBindings }] : []), ...extraWorkers]
+    workers: [...siteWorkers, ...extraWorkers]
   });
   try {
     const db = await mf.getD1Database(binding, "first");

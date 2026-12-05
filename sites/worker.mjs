@@ -111,9 +111,9 @@ async function api(request, url, env, context) {
     const trial = { invitation, recoveryHash, directEntry: directNotice === 1 };
     if (route === "trial/host") {
       trial.provision = {
-        host: env.CARRERA_TRIAL_HOST_INVITATION_SHA256,
-        guest: env.CARRERA_TRIAL_GUEST_INVITATION_SHA256,
-        expiry: env.CARRERA_TRIAL_EXPIRES_AT_MS
+        hostInvitationHash: env.CARRERA_TRIAL_HOST_INVITATION_SHA256,
+        guestInvitationHash: env.CARRERA_TRIAL_GUEST_INVITATION_SHA256,
+        expiresAtMs: env.CARRERA_TRIAL_EXPIRES_AT_MS
       };
       return json(await rooms.create(name, trial), 201);
     }
